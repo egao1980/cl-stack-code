@@ -260,10 +260,12 @@ STATUS, else the step's own status mapped to ACP's."
       (t '()))))
 
 (defun %display-path (path cwd)
-  "PATH relative to CWD when it is below it, else PATH."
+  "PATH relative to CWD when it is below it, else PATH. A relative path is
+written with / on every OS (sub/AGENTS.md), as rules and editors name it;
+before, Windows showed sub\\AGENTS.md (#74)."
   (let ((p (uiop:parse-native-namestring path)))
     (if (and cwd (uiop:subpathp p (uiop:ensure-directory-pathname cwd)))
-        (uiop:native-namestring (uiop:enough-pathname p (uiop:ensure-directory-pathname cwd)))
+        (uiop:unix-namestring (uiop:enough-pathname p (uiop:ensure-directory-pathname cwd)))
         path)))
 
 (defun %names (seq key)
