@@ -10,3 +10,10 @@ on:
 jobs:
   test:
     uses: egao1980/cl-repository/.github/workflows/test-system.yml@main
+
+  # The ACP server's suite runs from cl-stack-code/acp's test-op; the core
+  # system's test-op does not load it (#74).
+  test-acp:
+    uses: egao1980/cl-repository/.github/workflows/test-system.yml@main
+    with:
+      system: cl-stack-code/acp
