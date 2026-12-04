@@ -176,6 +176,12 @@
 
 (defmethod condition-exit-code ((condition %run-interrupted)) 130)
 
+(define-condition %run-terminated (%run-interrupted) ()
+  (:documentation "#86: SIGTERM canceled the run (CANCEL-AGENT-RUN). Exit 143.")
+  (:default-initargs :message "terminated (SIGTERM)"))
+
+(defmethod condition-exit-code ((condition %run-terminated)) 143)
+
 ;;; JSON output (%JSON-OBJECT, %USAGE-OBJECT and %SESSION-ID are in
 ;;; sessions.lisp, which the views share).
 
@@ -208,6 +214,10 @@ count is 0."
 
 ;;; The report: what one run has said so far, and where it says it.
 
+(defvar *max-refusals-in-a-row* 8
+  "#84: refused tool calls in a row (none allowed in between) that stop a -p
+run; a report reads it when it is made. NIL: never stop.")
+
 (defstruct (%report (:conc-name %report-))
   (format :text)
   (output *standard-output*)
@@ -217,6 +227,11 @@ count is 0."
   (turns 0)                                   ; :response events
   (usage (list 0 0 0 0))
   (denials '())                               ; newest first
+  ;; #84: the refusal guard (%NOTE-REFUSAL).
+  (refusals (make-hash-table :test #'equal)) ; call key → times refused
+  (refusals-in-a-row 0)                       ; refused calls since the last one that ran
+  (refusal-stop nil)                          ; the count that stopped the run, or NIL
+  (refusal-limit *max-refusals-in-a-row*)     ; read when the report is made
   (seen (make-hash-table :test #'equal))      ; ids with a tool_result
   (call-steps (make-hash-table :test #'equal))
   (failure nil)                               ; first error inside the sink
@@ -347,6 +362,7 @@ ai-agent-protocol 0.13), :DENY a rule or policy (or a tool's own refusal)."
     (when (and (member status '(:done :error :denied))
                (not (gethash id (%report-seen report))))
       (setf (gethash id (%report-seen report)) t)
+      (%note-refusal report inv (eq status :denied))
       (apply #'%emit-event report "tool_result"
              "step" (gethash id (%report-call-steps report) (%report-step report))
              "id" id
@@ -363,6 +379,85 @@ ai-agent-protocol 0.13), :DENY a rule or policy (or a tool's own refusal)."
       (when (and (%report-plan-doc report) (eq status :done)
                  (not (agent:agent-invocation-error-p inv)))
         (%plan-doc-invocation-event report inv)))))
+
+;;; #84: the refusal guard. A small model may repeat a call the permission
+;;; rules refuse for as long as the run lasts. Each refusal is counted per
+;;; call (tool and arguments) and in a row (reset by a call that ran); the
+;;; headless refusal says which forms are allowed and that a repeat is
+;;; refused again, and *MAX-REFUSALS-IN-A-ROW* refusals in a row stop the
+;;; run (result subtype "error_repeated_refusals", exit 1).
+
+(defun %squeeze-blanks (string)
+  "STRING trimmed, each run of blanks inside it one space."
+  (let ((words (remove "" (uiop:split-string string :separator '(#\Space #\Tab #\Newline #\Return))
+                       :test #'string=)))
+    (format nil "~{~a~^ ~}" words)))
+
+(defun %refusal-key (inv)
+  "The call INV as a string: its tool name and its arguments, decoded and
+encoded again with each top-level string value's blanks squeezed, so
+`rm  -f x` repeats `rm -f x`. The key only drives the \"refused before\"
+note, so a quoted run of blanks counting as one is harmless."
+  (let ((input (%tool-input (agent:agent-invocation-arguments inv))))
+    (format nil "~a ~a" (agent:agent-invocation-name inv)
+            (if (hash-table-p input)
+                (let ((copy (make-hash-table :test #'equal)))
+                  (maphash (lambda (k v)
+                             (setf (gethash k copy) (if (stringp v) (%squeeze-blanks v) v)))
+                           input)
+                  (with-output-to-string (s) (json:encode copy :stream s)))
+                (%squeeze-blanks (princ-to-string input))))))
+
+(defun %note-refusal (report inv refused)
+  "Count INV's outcome: REFUSED counts it for the call and in a row, else the
+row starts again. The refusal that reaches *MAX-REFUSALS-IN-A-ROW* cancels
+the run and records the count in REFUSAL-STOP."
+  (cond ((not refused) (setf (%report-refusals-in-a-row report) 0))
+        (t (incf (gethash (%refusal-key inv) (%report-refusals report) 0))
+           (let ((row (incf (%report-refusals-in-a-row report)))
+                 (limit (%report-refusal-limit report)))
+             (when (and limit (>= row limit) (not (%report-refusal-stop report)))
+               (setf (%report-refusal-stop report) row)
+               (let ((run (%report-run report)))
+                 (when run (agent:cancel-agent-run run))))))))
+
+(defun %allowed-forms (tool allow-rules)
+  "The resources ALLOW-RULES allow for TOOL, as the model would write them:
+a bash rule's command (bash:WORDS → WORDS, cd:DIR → cd DIR); program:
+rules and rules for other tools are left out. Other tools: the resource."
+  (loop for rule in allow-rules
+        for resource = (agent:permission-rule-resource rule)
+        when (agent:permission-glob-match-p (agent:permission-rule-action rule) tool)
+          append (cond ((not (string= tool "bash")) (list resource))
+                       ((uiop:string-prefix-p "bash:" resource)
+                        (list (subseq resource 5)))
+                       ((uiop:string-prefix-p "cd:" resource)
+                        (list (concatenate 'string "cd " (subseq resource 3))))
+                       (t '()))))
+
+(defun %headless-refusal-feedback (report inv allow-rules)
+  "The feedback of a headless refusal of INV: +HEADLESS-DENIAL-FEEDBACK+,
+then what ALLOW-RULES allow for its tool, then (#84) how often this call
+was refused already and when the run stops."
+  (let* ((tool (agent:agent-invocation-name inv))
+         (forms (remove-duplicates (%allowed-forms tool allow-rules)
+                                   :test #'string= :from-end t))
+         (before (gethash (%refusal-key inv) (%report-refusals report) 0))
+         (row (1+ (%report-refusals-in-a-row report)))
+         (limit (%report-refusal-limit report)))
+    (with-output-to-string (s)
+      (write-string +headless-denial-feedback+ s)
+      (if forms
+          (format s "~%Allowed ~a calls in this project (* matches anything): ~{~a~^; ~}. ~
+Use one of these forms instead."
+                  tool forms)
+          (format s "~%No ~a call is allowed in this project; use another tool." tool))
+      (when (plusp before)
+        (format s "~%This exact call was refused ~d time~:p before; it will be refused every time."
+                before))
+      (when (and limit (> row 1))
+        (format s "~%~d tool calls in a row were refused; the run stops after ~d."
+                row limit)))))
 
 (defun %plan-doc-invocation-event (report inv)
   "H5c-0: a done propose_plan → the \"proposed\" event; a done update_plan →
@@ -574,6 +669,12 @@ failure (+MODEL-ERROR-SUBTYPES+), else %OUTCOME."
                                                  :secrets (%report-secrets report)))))
     (cond ((%report-timeout report)
            (values "error_turn_timeout" (%report-timeout report)))
+          ;; #84: the refusal guard canceled the run.
+          ((and (%report-refusal-stop report) (not interrupted) (not failure))
+           (values "error_repeated_refusals"
+                   (make-condition 'run-failed
+                                   :message (format nil "stopped: ~d tool calls in a row were refused by the permission rules"
+                                                    (%report-refusal-stop report)))))
           (classified
            (values (cdr (assoc-if (lambda (type) (typep classified type))
                                   +model-error-subtypes+))
@@ -735,13 +836,17 @@ H3f: with BACKEND, RESILIENCE-AGENT-EXTRA for it and DESIGNATOR."
            (and backend-p (resilience-agent-extra settings backend :model designator)))))
 
 (defun %agent-permissions (settings &key (plan-shell-allowed t))
-  "The agent's rule list. The lowest rule makes a shell command's program:
+  "The agent's rule list. The lowest rules make a shell command's program:
 resources neutral for allows, so bash(SPEC) decides a simple command whose
 words match it (as in Claude Code); with no bash rule the call still asks,
-and every settings or flag rule comes later and wins. R4d-4b:
+and every settings or flag rule comes later and wins. #85: a cd's own words
+(bash:cd PATH) are neutral too, so its cd:PATH resource decides it:
+bash(cd:.) allows `cd <project root> && cl-repo test`, a cd no cd: rule
+allows still asks, and a dynamic cd (a * resource) still asks. R4d-4b:
 PLAN-SHELL-ALLOWED goes to SETTINGS-PERMISSION-RULES."
-  (cons (agent:make-permission-rule "bash" "program:*" :allow)
-        (settings-permission-rules settings :plan-shell-allowed plan-shell-allowed)))
+  (list* (agent:make-permission-rule "bash" "program:*" :allow)
+         (agent:make-permission-rule "bash" "bash:cd *" :allow)
+         (settings-permission-rules settings :plan-shell-allowed plan-shell-allowed)))
 
 (defun %plan-permissions (settings sandbox)
   "R4d-4b: plan mode's rule list for SANDBOX (a PLAN-SANDBOX). The plan base
@@ -769,12 +874,51 @@ plan's PLAN-TEST-COMMAND-POLICY) permits."
          (and (hash-table-p table)
               (plan-test-command-permits-p policy (gethash "command" table))))))
 
-(defun %drive (agent prompt report mode &key sandbox error-output test-plan-policy)
+;;; #86: SIGTERM. SBCL's own handler calls (EXIT) from whatever thread gets
+;;; the signal: the process ends with code 0, writes no result line and
+;;; commits no turn. During a run, SIGTERM instead signals %SIGTERM-REQUEST
+;;; in the thread driving the run (as SBCL turns SIGINT into
+;;; INTERACTIVE-INTERRUPT), %DRIVE cancels the run, and the run ends as an
+;;; interrupted one with exit code 143. Outside a run the default stays.
+
+(define-condition %sigterm-request (condition) ()
+  (:documentation "SIGTERM arrived during a run (signalled in the thread
+that drives it). Handlers return; nothing is unwound."))
+
+#+(and sbcl unix)
+(defun %call-with-sigterm-as-condition (thunk)
+  "Call THUNK with SIGTERM signalling %SIGTERM-REQUEST in this thread; SBCL's
+own handler (SB-UNIX::SIGTERM-HANDLER) comes back afterwards. ENABLE-INTERRUPT
+does not return the previous handler, so that one is reinstalled by name."
+  (let ((thread sb-thread:*current-thread*))
+    (sb-sys:enable-interrupt
+     sb-unix:sigterm
+     (lambda (signal info context)
+       (declare (ignore signal info context))
+       (sb-thread:interrupt-thread
+        thread
+        (lambda () (sb-sys:with-interrupts (signal '%sigterm-request))))))
+    (unwind-protect (funcall thunk)
+      (let ((default (find-symbol "SIGTERM-HANDLER" "SB-UNIX")))
+        (sb-sys:enable-interrupt sb-unix:sigterm
+                                 (if (and default (fboundp default))
+                                     (fdefinition default)
+                                     :default))))))
+
+#-(and sbcl unix)
+(defun %call-with-sigterm-as-condition (thunk)
+  (funcall thunk))
+
+(defmacro %with-sigterm-as-condition (&body body)
+  `(%call-with-sigterm-as-condition (lambda () ,@body)))
+
+(defun %drive (agent prompt report mode &key sandbox error-output test-plan-policy allow-rules)
   "Run AGENT on PROMPT on the bound loop. Approvals are answered headless.
 R4d-4b: with a plan SANDBOX, a confined bash the backend refuses becomes
 PLAN-SANDBOX-REFUSAL-RESULT, the notice going once to ERROR-OUTPUT. #66:
 TEST-PLAN-POLICY (an approved plan's PLAN-TEST-COMMAND-POLICY) approves the
-asks for the bash commands its Test plan quotes; other asks are refused.
+asks for the bash commands its Test plan quotes; other asks are refused,
+the feedback naming what ALLOW-RULES (the settings' allows) allow (#84).
 → (values run failure interrupted-p)."
   (let ((interrupted nil))
     (handler-bind ((agent:agent-tool-error
@@ -787,7 +931,10 @@ asks for the bash commands its Test plan quotes; other asks are refused.
                                (%test-plan-call-p test-plan-policy
                                                   (agent:agent-approval-required-invocation c)))
                            (agent:invoke-approve c)
-                           (agent:invoke-deny c +headless-denial-feedback+
+                           (agent:invoke-deny c (%headless-refusal-feedback
+                                                report
+                                                (agent:agent-approval-required-invocation c)
+                                                allow-rules)
                                               :by :unattended))))
                    #+sbcl
                    (sb-sys:interactive-interrupt
@@ -795,17 +942,25 @@ asks for the bash commands its Test plan quotes; other asks are refused.
                        (setf interrupted t)
                        (let ((run (%report-run report)))
                          (when run (agent:cancel-agent-run run)))
-                       (continue c))))
-      (handler-case
-          (progn
-            ;; H3f: the turn timer, on the bound loop.
-            (%arm-turn-timer report)
-            (values (agent:run-ai-agent agent prompt
-                                        :on-event (lambda (kind payload)
-                                                    (%on-agent-event report kind payload)))
-                    nil
-                    interrupted))
-        (error (e) (values nil e interrupted))))))
+                       (continue c)))
+                   ;; #86: SIGTERM cancels the run as SIGINT does.
+                   (%sigterm-request
+                     (lambda (c)
+                       (declare (ignore c))
+                       (setf interrupted :sigterm)
+                       (let ((run (%report-run report)))
+                         (when run (agent:cancel-agent-run run))))))
+      (%with-sigterm-as-condition
+        (handler-case
+            (progn
+              ;; H3f: the turn timer, on the bound loop.
+              (%arm-turn-timer report)
+              (values (agent:run-ai-agent agent prompt
+                                          :on-event (lambda (kind payload)
+                                                      (%on-agent-event report kind payload)))
+                      nil
+                      interrupted))
+          (error (e) (values nil e interrupted)))))))
 
 (defun %outcome (run failure interrupted max-turns)
   "→ (values subtype condition) for a finished or failed run; CONDITION is NIL
@@ -813,6 +968,8 @@ on success."
   (let ((reason (and run (agent:agent-run-finish-reason run))))
     (cond (failure
            (values "error_during_execution" (make-condition 'run-failed :cause failure)))
+          ((eq interrupted :sigterm)
+           (values "error_during_execution" (make-condition '%run-terminated)))
           ((or interrupted (eq reason :canceled))
            (values "error_during_execution" (make-condition '%run-interrupted)))
           ((eq reason :max-steps)
@@ -1556,7 +1713,8 @@ result, then signals its failure. H5c-0: plan runs, --approve-plan,
                                         (append history (list (llm:user-turn prompt))))
                               report mode
                               :sandbox sandbox :error-output error-output
-                              :test-plan-policy test-plan-policy)
+                              :test-plan-policy test-plan-policy
+                              :allow-rules (settings-allow settings))
                     ;; H5c-0: plan versus diff (a preview: its projection).
                     (when approved-doc
                       (multiple-value-bind (changes diff)

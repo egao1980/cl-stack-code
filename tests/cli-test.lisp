@@ -187,3 +187,35 @@
     (with-project (project config) '()
       (let ((backend (nth-value 3 (code project config '("-p" "hi") :steps '("x")))))
         (ok (null (request-settings (first-request backend))))))))
+
+;;; #86: SIGTERM during a -p run cancels it: a result line, exit 143. The
+;;; signal goes to this process only once the model call is in flight (the
+;;; handler is installed by then); afterwards SBCL's own handler is back.
+
+#+(and sbcl unix)
+(deftest cli-sigterm-cancels-the-run
+  (with-project (project config) '()
+    (let* ((backend (make-scripted-backend (list '(:stall 30 "too late"))))
+           (killer (bt:make-thread
+                    (lambda ()
+                      (loop repeat 400
+                            until (scripted-requests backend)
+                            do (sleep 0.05))
+                      (when (scripted-requests backend)
+                        (sleep 0.2)
+                        (sb-unix:unix-kill (sb-unix:unix-getpid) sb-unix:sigterm)))
+                    :name "sigterm-test"))
+           (start (get-internal-real-time)))
+      (multiple-value-bind (exit out err)
+          (code project config '("-p" "--output-format" "stream-json" "go") :backend backend)
+        (bt:join-thread killer)
+        (ok (eql 143 exit))
+        (ok (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 20)
+            "the stalled model call does not hold the run")
+        (let ((result (first (events out "result"))))
+          (ok result "a result line")
+          (ok (equal "error_during_execution" (jget result "subtype")))
+          (ok (has "terminated (SIGTERM)" (jget result "error"))))
+        (ok (has "terminated" err))))
+    (let ((default (find-symbol "SIGTERM-HANDLER" "SB-UNIX")))
+      (ok (and default (fboundp default)) "SBCL's handler exists to be put back"))))
