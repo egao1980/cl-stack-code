@@ -4,7 +4,7 @@
 ;;; request is sent: the tests only build backends.
 
 (deftest providers-default-list
-  (ok (equal '("anthropic" "openai") (mapcar #'car (default-providers))))
+  (ok (equal '("anthropic" "openai" "llama-cpp" "vllm-cpp") (mapcar #'car (default-providers))))
   (ok (every #'functionp (mapcar #'cdr (default-providers))))
   (ok (equal "anthropic" +default-model+)))
 
@@ -76,3 +76,65 @@
   (ok (= 2 (condition-exit-code (make-condition 'model-not-found :designator "x"))))
   (ok (= 1 (condition-exit-code (make-condition 'run-failed :message "x"))))
   (ok (= 1 (condition-exit-code (make-condition 'simple-error :format-control "x")))))
+
+;;; #80: the in-process providers load their optional system on first use.
+
+(deftest providers-on-demand-registered
+  (let* ((b (make-scripted-backend '()))
+         (*registered-providers* (list (cons "llama-cpp" (scripted-provider b)))))
+    (multiple-value-bind (backend provider model)
+        (resolve-model "llama-cpp:/m/x.gguf" :env (env-lookup "A" "b"))
+      (ok (eq b backend) "a registered provider answers without loading anything")
+      (ok (equal "llama-cpp" provider))
+      (ok (equal "/m/x.gguf" model))
+      (ok (equal "/m/x.gguf" (scripted-model b)))
+      (ok (equal "b" (funcall (scripted-env b) "A"))))
+    (resolve-model "llama-cpp")
+    (ok (null (scripted-model b)) "bare provider → NIL model")))
+
+(deftest providers-on-demand-loads-the-system
+  (let* ((b (make-scripted-backend '()))
+         (*registered-providers* '())
+         (*provider-systems* (list (cons "stub" "cl-stack-code/tests/stub-provider")))
+         (loaded '()))
+    ;; a stand-in loader: loading the system registers the provider
+    (flet ((fake-load (system)
+             (push system loaded)
+             (register-provider "stub" (scripted-provider b))))
+      (let ((*provider-system-loader* #'fake-load))
+        (ok (eq b (resolve-model "stub:m")))
+        (ok (equal '("cl-stack-code/tests/stub-provider") loaded))
+        (resolve-model "stub:n")
+        (ok (= 1 (length loaded)) "loaded once")))))
+
+(deftest providers-on-demand-missing-system
+  (let ((*registered-providers* '())
+        (*provider-systems* (list (cons "nosuch" "cl-stack-code/no-such-provider-system"))))
+    (let ((c (failure (resolve-model "nosuch:x"))))
+      (ok (typep c 'code-usage-error))
+      (ok (has "cl-stack-code/no-such-provider-system" (princ-to-string c)))
+      (ok (and (typep c 'code-error) (= 2 (condition-exit-code c)))))))
+
+(deftest local-model-path
+  (uiop:with-temporary-file (:pathname tmp :type "gguf")
+    (let ((path (uiop:native-namestring tmp)))
+      (ok (equal path (cl-stack-code::%local-model-path "llama-cpp" path (env-lookup) "M")))
+      (ok (equal path (cl-stack-code::%local-model-path "llama-cpp" nil (env-lookup "M" path) "M"))
+          "the variable when the designator has no model")))
+  (let ((c (failure (cl-stack-code::%local-model-path "llama-cpp" nil (env-lookup) "M"))))
+    (ok (typep c 'model-not-found))
+    (ok (has "llama-cpp:<path>" (princ-to-string c))))
+  (let ((c (failure (cl-stack-code::%local-model-path "llama-cpp" "/no/such/model.gguf" (env-lookup) "M"))))
+    (ok (typep c 'model-not-found))
+    (ok (has "/no/such/model.gguf" (princ-to-string c))))
+  (let ((home (uiop:native-namestring (user-homedir-pathname))))
+    (ok (equal (string-right-trim "/" home)
+               (string-right-trim "/" (cl-stack-code::%local-model-path "x" "~/" (env-lookup) "M")))
+        "~/ is the home directory")))
+
+(deftest local-env-integer
+  (ok (= 7 (cl-stack-code::%env-integer (env-lookup) "N" 7)))
+  (ok (= 4096 (cl-stack-code::%env-integer (env-lookup "N" "4096") "N" 7)))
+  (let ((c (failure (cl-stack-code::%env-integer (env-lookup "N" "lots") "N" 7))))
+    (ok (typep c 'settings-error))
+    (ok (and (typep c 'settings-error) (equal "env.N" (settings-error-key c))))))

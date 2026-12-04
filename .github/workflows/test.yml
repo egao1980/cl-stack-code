@@ -17,3 +17,17 @@ jobs:
     uses: egao1980/cl-repository/.github/workflows/test-system.yml@main
     with:
       system: cl-stack-code/acp
+
+  # #80: the in-process providers. Their systems load native overlays
+  # (llama.cpp, vllm.cpp), so the core's test-op does not load them.
+  # llama-cpp's linux/amd64 overlay is a 1.7 GB CUDA+Vulkan layer: 8 GB heap.
+  test-llama-cpp:
+    uses: egao1980/cl-repository/.github/workflows/test-system.yml@main
+    with:
+      system: cl-stack-code/llama-cpp
+      sbcl-dynamic-space-mb: 8192
+
+  test-vllm-cpp:
+    uses: egao1980/cl-repository/.github/workflows/test-system.yml@main
+    with:
+      system: cl-stack-code/vllm-cpp

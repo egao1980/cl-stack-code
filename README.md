@@ -10,7 +10,7 @@ Version **0.15.0** (the built binary does TLS: cl-stack-ssl 3.5.9.4; macOS: clea
 cl-stack-code -p "fix the failing test" --output-format stream-json --permission-mode acceptEdits
 ```
 
-- `-p` with a prompt (or stdin); `--output-format text | json | stream-json`; `--model provider:model`; `--max-turns`; `--cwd`; `--allowed-tools` / `--disallowed-tools` rules such as `bash(git *)` and `edit(src/*)`; `--permission-mode default | acceptEdits | bypassPermissions | plan | preview`; `--append-system-prompt`; `--model-param KEY=VALUE` (repeatable) and the `modelParams` settings object for sampling parameters (`temperature`, `top_p`, `top_k`, `min_p`, `chat_template_kwargs`, …) sent on every model call.
+- `-p` with a prompt (or stdin); `--output-format text | json | stream-json`; `--model provider:model` (`anthropic`, `openai`, and in-process `llama-cpp` / `vllm-cpp`, below); `--max-turns`; `--cwd`; `--allowed-tools` / `--disallowed-tools` rules such as `bash(git *)` and `edit(src/*)`; `--permission-mode default | acceptEdits | bypassPermissions | plan | preview`; `--append-system-prompt`; `--model-param KEY=VALUE` (repeatable) and the `modelParams` settings object for sampling parameters (`temperature`, `top_p`, `top_k`, `min_p`, `chat_template_kwargs`, …) sent on every model call.
 - Settings: `~/.config/cl-stack-code/settings.json`, `.cl-stack-code/settings.json`, `.cl-stack-code/settings.local.json`, then the flags. Deny beats ask beats allow across all of them.
 - Instructions: a user-level `AGENTS.md`, then `AGENTS.md` (or `CLAUDE.md`) from the git root down to the working directory; files below it are picked up as tools reach them.
 - Headless: anything that would need approval is refused with a tool result that says which flag allows it.
@@ -21,6 +21,35 @@ cl-stack-code -p "fix the failing test" --output-format stream-json --permission
   - `--allow-network` (plan and preview mode only) lets the confined shell reach the network; it is `sandbox.network: "allow"` in the flag layer.
   - Settings, read from the user file and the flags only (a project's own files cannot widen its sandbox): `"sandbox": {"network": "none" | "allow", "extraWritable": ["/abs/dir", "~/cache"], "failIfUnavailable": false}`. With `failIfUnavailable: true` a plan that cannot be confined is refused (`-p` exits 1 before the model is called), and a mid-session refusal denies `bash` / `job_input` from the next turn instead of asking.
   - stream-json: the preview `opened` / `reopened` event (and a plan document's `opened` event) carries `"sandbox": {"status": "confined" | "unavailable" | "refused", "backend", "network", "writable", "reason"}`.
+
+## In-process models (`llama-cpp:`, `vllm-cpp:`, 0.18.0)
+
+```
+cl-stack-code -p "the tests fail, find and fix the bug" --model llama-cpp:~/Models/model.gguf
+cl-stack-code -p "…" --model vllm-cpp:/models/Qwen3-4B      # a safetensors directory or a GGUF
+```
+
+Two providers run the model inside the cl-stack-code process, over native libraries: `llama-cpp` ([llm-backend-llama-cpp](https://github.com/egao1980/llm-backend-llama-cpp), a GGUF on llama.cpp; Metal on macOS, CUDA / Vulkan on Linux and Windows) and `vllm-cpp` ([llm-backend-vllm-cpp](https://github.com/egao1980/llm-backend-vllm-cpp), vllm.cpp; CUDA on linux/amd64, Metal `auto` on macOS). The designator's model is the path; bare `llama-cpp` / `vllm-cpp` take `LLAMA_MODEL_PATH` / `VLLM_MODEL_PATH`. `~/` is expanded.
+
+Each lives in its own system, `cl-stack-code/llama-cpp` and `cl-stack-code/vllm-cpp`, that registers the provider when it loads. The core loads it the first time a designator names the provider, as `--acp` loads `cl-stack-code/acp`. The core never depends on them: their native libraries load at ASDF load (llama.cpp's are required, and its linux/amd64 overlay is a 1.7 GB CUDA layer), so a binary or an install without them never touches a native library. They are not install roots of the core either; install one with `(cl-repo:ensure-system-dependencies "cl-stack-code" :with '("cl-stack-code/llama-cpp") :also-tests nil)`. Without it, the model designator fails with a message that says so (exit 2).
+
+The loaded model is shared in the process: one backend per model and load parameters, used by the session, its subagents and compaction; the backends serialize their calls.
+
+Load parameters come from the environment (the process, or settings `"env"`):
+
+| Variable | Provider | Meaning |
+|---|---|---|
+| `LLAMA_CPP_N_CTX` | llama-cpp | context size (default 32768) |
+| `LLAMA_CPP_CHAT_TEMPLATE` | llama-cpp | `auto` (default: the GGUF's own template), `gguf`, `chatml`, `llama3`, `plain`, `none` |
+| `VLLM_DEVICE` | vllm-cpp | `auto`, `cpu`, `cuda` (default: `vllm-cpp:default-device`) |
+| `VLLM_MAX_MODEL_LEN` | vllm-cpp | context length (default: what the KV pool holds) |
+| `VLLM_NUM_BLOCKS`, `VLLM_KV_CACHE_MEMORY` | vllm-cpp | the KV pool: blocks, or bytes (`2G`). Without one it is 256 blocks, about 8k tokens (Qwen3) or 4k (Qwen3.5): set one for a coding agent |
+| `VLLM_TOOL_PARSER`, `VLLM_REASONING_PARSER` | vllm-cpp | vllm.cpp's parsers (default: detected from the template) |
+| `VLLM_PREFIX_CACHING` | vllm-cpp | `on` (default), `off`, `default` |
+
+Per-call parameters are `modelParams` / `--model-param` as for the HTTP providers: `temperature`, `max_tokens`, `chat_template_kwargs` (`{"enable_thinking": false}`); vllm-cpp also `top_p`, `top_k`, `min_p` and anything else vllm.cpp's request takes. llama-cpp samples greedily or with a temperature only.
+
+Tool calls: vllm.cpp parses the model's own format and streams OpenAI `tool_calls`, several in one reply. llama.cpp has no tool API: the backend constrains each reply by a grammar to one `{name, arguments}` (each tool's own parameters schema) or `{content}`, so one tool call per reply. With thinking on (a template that opens `<think>`), the model reasons before the grammar applies.
 
 ## Agent Client Protocol (`--acp`, ACP-2)
 

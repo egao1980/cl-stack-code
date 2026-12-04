@@ -88,6 +88,11 @@
    ;; models and tools
    #:resolve-model
    #:default-providers
+   #:register-provider
+   #:*provider-systems*
+   #:*registered-providers*
+   #:*provider-system-loader*
+   #:load-provider-system
    #:+default-model+
    #:make-code-tools
 
@@ -681,5 +686,5 @@
 
 (in-package #:cl-stack-code)
 
-(defparameter +version+ "0.17.2"
+(defparameter +version+ "0.18.0"
   "The product version, as in the .asd.")
