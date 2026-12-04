@@ -1,5 +1,5 @@
 (defsystem "cl-stack-code"
-  :version "0.18.0"
+  :version "0.18.1"
   :description "Coding agent CLI on cl-stack: a supervisor per session (shell jobs, servers and subagents as units with capped rotated logs; a TUI process panel (/ps, Ctrl-P) to follow, search, stop, restart and feed them, the same model over --rpc units/* methods, both behind the agent's unit_control permission rules), an SDK and a JSON-RPC 2.0 server over stdio (--rpc) on one core: sessions, turns with streamed events, approvals answered by the caller, steering, interrupts, plans, checkpoints and rewinds, the same event shapes as stream-JSON; a live Lisp image for the agent (lisp-mcp/agent tools, debugger entries in other threads delivered to the agent's inbox, restarts gated by permission rules), checkpoints (every turn that changes files records a composite revision of the conversation and the files: a pathlib snapshot, a git commit on a private ref, or a jj working-copy commit) and per-part rewinds (conversation, files or both, drift-checked), plan mode (edits and shell commands in a copy of the project, the shell confined to it by a kernel sandbox: Seatbelt on macOS, Landlock on Linux, network off; asking before each command where there is none; a projected diff, approve / reject / continue, drift detection and rebase; git worktrees or folder copies), an interactive terminal mode (streamed markdown transcript, @ mentions, approval dialogs, queued follow-ups and steering), sessions kept as a revision-protocol store per conversation (--continue, --resume, /tree, /fork, /rewind, /clone, /export) and headless -p runs with text, JSON or stream-JSON output, layered settings, AGENTS.md discovery and permission rules over ai-agent-protocol and agent-tools"
   :author "egao1980"
   :license "MIT"
@@ -13,7 +13,7 @@
                ;; 0.4.1: writes to one path serialized across concurrent tool calls (#30)
                (:version "agent-tools" "0.4.1")
                (:version "llm-protocol" "0.7.1")
-               (:version "llm-protocol-anthropic" "0.5.0")
+               (:version "llm-protocol-anthropic" "0.6.0")
                (:version "llm-protocol-openai" "0.8.0")
                (:version "steer-protocol" "0.4.0")
                (:version "cli-protocol" "0.2.1")
@@ -42,13 +42,17 @@
                (:version "event-backend-libuv" "0.2.4")
                ;; 0.4.3 / 0.2.28: HTTP error bodies readable (http-protocol#50), long-idle
                ;; pooled connections retired, not reused (http-backend-async#75)
-               (:version "http-protocol" "0.4.3")
-               (:version "http-backend-async" "0.2.28")
+               ;; 0.5.0 / 0.2.36 / 0.1.2: Content-Encoding bodies (gzip, br, zstd) stream
+               ;; live, so a gzip'd SSE answer arrives event by event (http-protocol#47)
+               (:version "http-protocol" "0.5.0")
+               (:version "http-backend-async" "0.2.36")
+               (:version "http-encoding-chipz" "0.1.2")
                ;; Content-Encoding backends the async client advertises (cl-stack-code#29)
-               (:version "http-encoding-zstd" "0.1.1") (:version "http-encoding-brotli" "0.1.1")
+               (:version "http-encoding-zstd" "0.1.2") (:version "http-encoding-brotli" "0.1.2")
                (:version "http-encoding-snappy" "0.1.1")
-               ;; H4b
-               (:version "lisp-mcp" "0.7.3")
+               ;; H4b; 0.7.7: sha256 expected_hash (lisp-mcp#40). lisp-mcp/agent has its own
+               ;; :version (0.7.4 in lisp-mcp 0.7.7), so its floor stays separate
+               (:version "lisp-mcp" "0.7.7")
                (:version "lisp-mcp/agent" "0.7.3")
                ;; H3d
                (:version "rpc-protocol" "0.2.0")
