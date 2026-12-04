@@ -1,5 +1,5 @@
 (defsystem "cl-stack-code"
-  :version "0.17.2"
+  :version "0.18.0"
   :description "Coding agent CLI on cl-stack: a supervisor per session (shell jobs, servers and subagents as units with capped rotated logs; a TUI process panel (/ps, Ctrl-P) to follow, search, stop, restart and feed them, the same model over --rpc units/* methods, both behind the agent's unit_control permission rules), an SDK and a JSON-RPC 2.0 server over stdio (--rpc) on one core: sessions, turns with streamed events, approvals answered by the caller, steering, interrupts, plans, checkpoints and rewinds, the same event shapes as stream-JSON; a live Lisp image for the agent (lisp-mcp/agent tools, debugger entries in other threads delivered to the agent's inbox, restarts gated by permission rules), checkpoints (every turn that changes files records a composite revision of the conversation and the files: a pathlib snapshot, a git commit on a private ref, or a jj working-copy commit) and per-part rewinds (conversation, files or both, drift-checked), plan mode (edits and shell commands in a copy of the project, the shell confined to it by a kernel sandbox: Seatbelt on macOS, Landlock on Linux, network off; asking before each command where there is none; a projected diff, approve / reject / continue, drift detection and rebase; git worktrees or folder copies), an interactive terminal mode (streamed markdown transcript, @ mentions, approval dialogs, queued follow-ups and steering), sessions kept as a revision-protocol store per conversation (--continue, --resume, /tree, /fork, /rewind, /clone, /export) and headless -p runs with text, JSON or stream-JSON output, layered settings, AGENTS.md discovery and permission rules over ai-agent-protocol and agent-tools"
   :author "egao1980"
   :license "MIT"
@@ -109,6 +109,8 @@
                (:file "skills")
                (:file "rules")
                (:file "providers")
+               ;; #80: shared by the optional in-process providers
+               (:file "local-providers")
                (:file "arguments")
                (:file "tools")
                (:file "rule-store")
@@ -298,6 +300,54 @@
                (:file "mcp2-program-test")
                ;; #67: no full WARNING on a fresh compile
                (:file "compile-test"))
+  :perform (test-op (o c)
+             (unless (symbol-call :rove :run c)
+               (error "tests failed for ~A" (component-name c)))))
+
+;;; #80: in-process models. Each system registers its provider with the
+;;; core (REGISTER-PROVIDER) when it loads; the core loads it the first time
+;;; a model designator names it (*PROVIDER-SYSTEMS*). Optional because their
+;;; native libraries (llama.cpp, vllm.cpp) load at ASDF load: the core and its
+;;; binary never touch them.
+(defsystem "cl-stack-code/llama-cpp"
+  :description "cl-stack-code's llama-cpp provider: a GGUF in-process over llm-backend-llama-cpp (--model llama-cpp:/path/model.gguf)"
+  :author "egao1980"
+  :license "MIT"
+  :depends-on ("cl-stack-code"
+               ;; 0.4.0: max tokens, wire-name extras, per-tool grammar,
+               ;; thinking, one call at a time (llm-backend-llama-cpp#16)
+               (:version "llm-backend-llama-cpp" "0.4.0")
+               ;; 0.2.6: a 32k context loads (n_ubatch 512, llama-cpp#41)
+               (:version "llama-cpp" "0.2.6"))
+  :pathname "src/local"
+  :components ((:file "llama-cpp"))
+  :in-order-to ((test-op (test-op "cl-stack-code/llama-cpp/tests"))))
+
+(defsystem "cl-stack-code/llama-cpp/tests"
+  :depends-on ("cl-stack-code/llama-cpp" "cl-stack-code/tests" "llm-backend-llama-cpp" "rove")
+  :pathname "tests/local"
+  :components ((:file "llama-cpp-test"))
+  :perform (test-op (o c)
+             (unless (symbol-call :rove :run c)
+               (error "tests failed for ~A" (component-name c)))))
+
+(defsystem "cl-stack-code/vllm-cpp"
+  :description "cl-stack-code's vllm-cpp provider: a model in-process over llm-backend-vllm-cpp (--model vllm-cpp:/path/model)"
+  :author "egao1980"
+  :license "MIT"
+  :depends-on ("cl-stack-code"
+               ;; 0.4.0: load options (KV pool, parsers), wire-name extras,
+               ;; every tool result, stream usage, one call at a time
+               (:version "llm-backend-vllm-cpp" "0.4.0")
+               (:version "vllm-cpp" "0.2.3"))
+  :pathname "src/local"
+  :components ((:file "vllm-cpp"))
+  :in-order-to ((test-op (test-op "cl-stack-code/vllm-cpp/tests"))))
+
+(defsystem "cl-stack-code/vllm-cpp/tests"
+  :depends-on ("cl-stack-code/vllm-cpp" "cl-stack-code/tests" "llm-backend-vllm-cpp" "rove")
+  :pathname "tests/local"
+  :components ((:file "vllm-cpp-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "tests failed for ~A" (component-name c)))))
