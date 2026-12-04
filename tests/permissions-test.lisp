@@ -137,3 +137,31 @@
   (ok (has "copy of the project" +preview-mode-feedback+))
   (ok (has "plan mode" +plan-mode-edit-feedback+))
   (ok (has "propose_plan" +plan-mode-edit-feedback+)))
+
+;;; #85: a cd's own words are neutral, so its cd:DIR resource decides it.
+
+(defun shell-effect (settings command)
+  (values (a:permission-rules-effect
+           (cl-stack-code::%agent-permissions settings) "bash"
+           (at:shell-command-resources command :root "/work/proj"))))
+
+(deftest permission-cd-into-the-project
+  (let ((s (make-settings :allow (allow "bash(cl-repo test *)" "bash(cd:.)" "bash(cd:src)"))))
+    (ok (eq :allow (shell-effect s "cd /work/proj && cl-repo test --system x/agent"))
+        "cd into the root, then an allowed command")
+    (ok (eq :allow (shell-effect s "cd /work/proj/src/.. && cl-repo test")))
+    (ok (eq :allow (shell-effect s "cd src && cl-repo test")))
+    (ok (null (shell-effect s "cd /etc && cl-repo test"))
+        "a cd no cd: rule allows stays undecided (asks)")
+    (ok (null (shell-effect s "cd /work && cl-repo test")) "the parent is not the project")
+    (ok (null (shell-effect s "cd /work/proj && rm -rf x")) "the next command still decides")
+    (ok (null (shell-effect s "cd $HOME && cl-repo test")) "a dynamic cd asks")
+    (ok (null (shell-effect s "cd - && cl-repo test")))
+    (ok (null (shell-effect s "cd /work/proj; cd /tmp; cl-repo test"))))
+  (let ((s (make-settings :allow (allow "bash(cl-repo test *)"))))
+    (ok (null (shell-effect s "cd /work/proj && cl-repo test"))
+        "without a cd: rule a cd asks, as before"))
+  (let ((s (make-settings :allow (allow "bash(cl-repo test *)" "bash(cd:.)")
+                          :deny (deny "bash(cd *)"))))
+    (ok (eq :deny (shell-effect s "cd /work/proj && cl-repo test"))
+        "a settings rule on the cd's words still wins")))

@@ -237,3 +237,62 @@
       (ok (not (has "Sub rules" (request-text (first requests)))) "not at startup: below the cwd")
       (ok (has "Sub rules: be careful." (request-text (second requests)))
           "injected once a tool touched sub/"))))
+
+;;; #84: the refusal guard.
+
+(defun final-result (out)
+  (first (events out "result")))
+
+(defun bash-results (out)
+  (remove-if-not (lambda (e) (equal "bash" (jget e "name"))) (events out "tool_result")))
+
+(deftest tools-refusal-names-allowed-forms-and-repeats
+  (with-project (project config) '()
+    (multiple-value-bind (exit out)
+        (streamed project config (list (bash-step "rm -f x") (bash-step "rm  -f x") "ok")
+                  "--allowed-tools" "bash(echo *) bash(cd:src) bash(program:echo) read")
+      (ok (eql 0 exit))
+      (destructuring-bind (first second) (bash-results out)
+        (ok (has +headless-denial-feedback+ (jget first "content")))
+        (ok (has "Allowed bash calls in this project" (jget first "content")))
+        (ok (has "echo *; cd src." (jget first "content"))
+            "bash: and cd: rules as commands; program: rules left out")
+        (ok (not (has "refused 1 time before" (jget first "content"))))
+        (ok (has "This exact call was refused 1 time before" (jget second "content"))
+            "the same command, whitespace aside")
+        (ok (has "2 tool calls in a row were refused; the run stops after 8"
+                 (jget second "content")))))))
+
+(deftest tools-refusal-without-allowed-forms
+  (with-project (project config) '()
+    (let ((out (nth-value 1 (streamed project config (list (bash-step "rm -f x") "ok")))))
+      (ok (has "No bash call is allowed in this project"
+               (jget (first (bash-results out)) "content"))))))
+
+(deftest tools-refusals-in-a-row-stop-the-run
+  (with-project (project config) '()
+    (let ((cl-stack-code::*max-refusals-in-a-row* 3))
+      (multiple-value-bind (exit out err backend)
+          (code project config '("-p" "--output-format" "stream-json" "go")
+                :steps (list (bash-step "rm a") (bash-step "rm b") (bash-step "rm a")
+                             (bash-step "rm c") "never"))
+        (ok (eql 1 exit))
+        (ok (= 3 (length (scripted-requests backend))) "no model call after the third")
+        (ok (= 3 (length (bash-results out))))
+        (let ((result (final-result out)))
+          (ok (equal "error_repeated_refusals" (jget result "subtype")))
+          (ok (eq t (jget result "is_error")))
+          (ok (has "3 tool calls in a row were refused" (jget result "error")))
+          (ok (= 3 (length (jget result "permission_denials")))))
+        (ok (has "3 tool calls in a row were refused" err))))))
+
+(deftest tools-an-allowed-call-resets-the-row
+  (with-project (project config) '()
+    (let ((cl-stack-code::*max-refusals-in-a-row* 3))
+      (multiple-value-bind (exit out)
+          (streamed project config (list (bash-step "rm a") (bash-step "rm b")
+                                         (bash-step "echo hi")
+                                         (bash-step "rm a") (bash-step "rm b") "done")
+                    "--allowed-tools" "bash(echo *)")
+        (ok (eql 0 exit))
+        (ok (equal "success" (jget (final-result out) "subtype")))))))
