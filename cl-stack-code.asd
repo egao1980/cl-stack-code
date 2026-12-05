@@ -1,5 +1,5 @@
 (defsystem "cl-stack-code"
-  :version "0.18.3"
+  :version "0.18.4"
   :description "Coding agent CLI on cl-stack: a supervisor per session (shell jobs, servers and subagents as units with capped rotated logs; a TUI process panel (/ps, Ctrl-P) to follow, search, stop, restart and feed them, the same model over --rpc units/* methods, both behind the agent's unit_control permission rules), an SDK and a JSON-RPC 2.0 server over stdio (--rpc) on one core: sessions, turns with streamed events, approvals answered by the caller, steering, interrupts, plans, checkpoints and rewinds, the same event shapes as stream-JSON; a live Lisp image for the agent (lisp-mcp/agent tools, debugger entries in other threads delivered to the agent's inbox, restarts gated by permission rules), checkpoints (every turn that changes files records a composite revision of the conversation and the files: a pathlib snapshot, a git commit on a private ref, or a jj working-copy commit) and per-part rewinds (conversation, files or both, drift-checked), plan mode (edits and shell commands in a copy of the project, the shell confined to it by a kernel sandbox: Seatbelt on macOS, Landlock on Linux, network off; asking before each command where there is none; a projected diff, approve / reject / continue, drift detection and rebase; git worktrees or folder copies), an interactive terminal mode (streamed markdown transcript, @ mentions, approval dialogs, queued follow-ups and steering), sessions kept as a revision-protocol store per conversation (--continue, --resume, /tree, /fork, /rewind, /clone, /export) and headless -p runs with text, JSON or stream-JSON output, layered settings, AGENTS.md discovery and permission rules over ai-agent-protocol and agent-tools"
   :author "egao1980"
   :license "MIT"
@@ -344,8 +344,9 @@
   :depends-on ("cl-stack-code"
                ;; 0.4.0: load options (KV pool, parsers), wire-name extras,
                ;; every tool result, stream usage, one call at a time
-               (:version "llm-backend-vllm-cpp" "0.4.0")
-               (:version "vllm-cpp" "0.2.3"))
+               (:version "llm-backend-vllm-cpp" "0.4.1")
+               ;; 0.2.4: a Qwen tool-call turn stops after its call (vllm.cpp#3363)
+               (:version "vllm-cpp" "0.2.4"))
   :pathname "src/local"
   :components ((:file "vllm-cpp"))
   :in-order-to ((test-op (test-op "cl-stack-code/vllm-cpp/tests"))))

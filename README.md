@@ -49,7 +49,7 @@ Load parameters come from the environment (the process, or settings `"env"`):
 
 Per-call parameters are `modelParams` / `--model-param` as for the HTTP providers: `temperature`, `max_tokens`, `chat_template_kwargs` (`{"enable_thinking": false}`); vllm-cpp also `top_p`, `top_k`, `min_p` and anything else vllm.cpp's request takes. llama-cpp samples greedily or with a temperature only.
 
-Tool calls: vllm.cpp parses the model's own format and streams OpenAI `tool_calls`, several in one reply. llama.cpp has no tool API: the backend constrains each reply by a grammar to one `{name, arguments}` (each tool's own parameters schema) or `{content}`, so one tool call per reply. With thinking on (a template that opens `<think>`), the model reasons before the grammar applies.
+Tool calls: vllm.cpp parses the model's own format and streams OpenAI `tool_calls`, several in one reply. Since 0.18.4 the provider needs vllm-cpp 0.2.4: with older overlays a Qwen turn could not stop after its call and repeated it until `max_tokens`. llama.cpp has no tool API: the backend constrains each reply by a grammar to one `{name, arguments}` (each tool's own parameters schema) or `{content}`, so one tool call per reply. With thinking on (a template that opens `<think>`), the model reasons before the grammar applies.
 
 ## Agent Client Protocol (`--acp`, ACP-2)
 
