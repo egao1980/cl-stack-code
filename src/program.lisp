@@ -1909,6 +1909,22 @@ goes back to the input)."
         (event:close-event-loop eb el))))
   nil)
 
+(defun native-log-path (program)
+  "Where native stderr goes while the TUI owns the terminal (#92):
+<data>/logs/native-stderr.log."
+  (merge-pathnames "logs/native-stderr.log" (%program-data-dir program)))
+
+(defun %run-tui-with-native-log (log-path fn &optional (stream *error-output*))
+  "Call FN (the TUI) with native stderr in LOG-PATH (llama.cpp / ggml
+logs drew over the TUI, #92). After it, one line on STREAM names the log when
+anything went there."
+  (multiple-value-bind (value written)
+      (call-with-native-stderr log-path fn)
+    (when (plusp written)
+      (format stream "~&cl-stack-code: native log output (~d bytes) is in ~a~%"
+              written (uiop:native-namestring log-path)))
+    value))
+
 (defun %run-interactive (inv &key output input providers user-config-dir getenv data-dir)
   "RUN-CLI without -p (see the file header). → exit code."
   (when (invocation-output-format-given-p inv)
@@ -1924,7 +1940,10 @@ goes back to the input)."
                         (tty:tty-available-p))
              (error 'code-usage-error
                     :message "the interactive mode needs a terminal on standard input and output; use -p PROMPT for a headless run"))
-           (handler-case (tui:run-tui program :backend (tty:make-tty-backend) :mouse t)
+           (handler-case (%run-tui-with-native-log
+                          (native-log-path program)
+                          (lambda ()
+                            (tui:run-tui program :backend (tty:make-tty-backend) :mouse t)))
              (tty:tty-not-a-terminal (e)
                (error 'code-usage-error
                       :message (format nil "~a; the interactive mode needs a terminal: use -p PROMPT for a headless run" e))))

@@ -51,6 +51,8 @@ Per-call parameters are `modelParams` / `--model-param` as for the HTTP provider
 
 Tool calls: vllm.cpp parses the model's own format and streams OpenAI `tool_calls`, several in one reply. Since 0.18.4 the provider needs vllm-cpp 0.2.4: with older overlays a Qwen turn could not stop after its call and repeated it until `max_tokens`. llama.cpp has no tool API: the backend constrains each reply by a grammar to one `{name, arguments}` (each tool's own parameters schema) or `{content}`, so one tool call per reply. With thinking on (a template that opens `<think>`), the model reasons before the grammar applies.
 
+In the interactive mode (0.18.5) native stderr goes to `<data>/logs/native-stderr.log` while the TUI owns the terminal: llama.cpp / ggml Metal logs (and children that inherit stderr) no longer draw over it (#92). After the TUI exits, one line names the log when anything went there. The log is appended to and started afresh past 1 MB. SBCL on Unix; elsewhere stderr is left as it is.
+
 ## Agent Client Protocol (`--acp`, ACP-2)
 
 ```
