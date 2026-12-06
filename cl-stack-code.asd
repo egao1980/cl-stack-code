@@ -391,6 +391,8 @@
                "agent-tools"
                "cl-stack-pathlib"
                "datetime-protocol")
+  ;; #97: the suite spawns a Python session
+  :properties (:cl-repo (:ci (:with ("repl-backend-python"))))
   :serial t
   :pathname "src/acp"
   :components ((:file "package")
