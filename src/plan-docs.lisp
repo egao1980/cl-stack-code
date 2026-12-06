@@ -704,17 +704,18 @@ source (superclass and methods)."))
 (defun plan-tools-p (x)
   (typep x 'plan-tools))
 
-(defun plan-mode-permission-policy (&key (policy 'plan-mode-tools))
+(defun plan-mode-permission-policy (&key (policy 'plan-mode-tools) (context '((mode plan))))
   "→ (lambda (action resources effect)) for ai-agent-protocol's
 :permission-policy: POLICY (policy-protocol) decides on (:action ACTION
-:resources RESOURCES :context ((mode plan))). :FORBID → (values :deny RULE),
+:resources RESOURCES :context CONTEXT), CONTEXT ((mode plan)) by default (#97:
+a key, for the session policy's facts). :FORBID → (values :deny RULE),
 :ASK → (values :ask RULE), RULE naming the deciding resource and carrying the
 decision's feedback; no opinion otherwise (a policy only tightens)."
   (lambda (action resources effect)
     (declare (ignore effect))
     (let* ((decision (stack-policy:evaluate-policy
                       policy (list :action action :resources (or resources '("*"))
-                                   :context '((mode plan)))))
+                                   :context context)))
            (verdict (stack-policy:decision-effect decision)))
       (flet ((rule (effect)
                (agent:make-permission-rule

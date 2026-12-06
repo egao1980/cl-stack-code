@@ -1,6 +1,6 @@
 (defsystem "cl-stack-code"
-  :version "0.18.5"
-  :description "Coding agent CLI on cl-stack: a supervisor per session (shell jobs, servers and subagents as units with capped rotated logs; a TUI process panel (/ps, Ctrl-P) to follow, search, stop, restart and feed them, the same model over --rpc units/* methods, both behind the agent's unit_control permission rules), an SDK and a JSON-RPC 2.0 server over stdio (--rpc) on one core: sessions, turns with streamed events, approvals answered by the caller, steering, interrupts, plans, checkpoints and rewinds, the same event shapes as stream-JSON; a live Lisp image for the agent (lisp-mcp/agent tools, debugger entries in other threads delivered to the agent's inbox, restarts gated by permission rules), checkpoints (every turn that changes files records a composite revision of the conversation and the files: a pathlib snapshot, a git commit on a private ref, or a jj working-copy commit) and per-part rewinds (conversation, files or both, drift-checked), plan mode (edits and shell commands in a copy of the project, the shell confined to it by a kernel sandbox: Seatbelt on macOS, Landlock on Linux, network off; asking before each command where there is none; a projected diff, approve / reject / continue, drift detection and rebase; git worktrees or folder copies), an interactive terminal mode (streamed markdown transcript, @ mentions, approval dialogs, queued follow-ups and steering), sessions kept as a revision-protocol store per conversation (--continue, --resume, /tree, /fork, /rewind, /clone, /export) and headless -p runs with text, JSON or stream-JSON output, layered settings, AGENTS.md discovery and permission rules over ai-agent-protocol and agent-tools"
+  :version "0.19.0"
+  :description "Coding agent CLI on cl-stack: a supervisor per session (shell jobs, servers and subagents as units with capped rotated logs; a TUI process panel (/ps, Ctrl-P) to follow, search, stop, restart and feed them, the same model over --rpc units/* methods, both behind the agent's unit_control permission rules), an SDK and a JSON-RPC 2.0 server over stdio (--rpc) on one core: sessions, turns with streamed events, approvals answered by the caller, steering, interrupts, plans, checkpoints and rewinds, the same event shapes as stream-JSON; a live Lisp image for the agent (lisp-mcp/agent tools, debugger entries in other threads delivered to the agent's inbox, restarts gated by permission rules) or a Python, Node.js, shell or PowerShell session (its code asks first and follows the rules on the shell), checkpoints (every turn that changes files records a composite revision of the conversation and the files: a pathlib snapshot, a git commit on a private ref, or a jj working-copy commit) and per-part rewinds (conversation, files or both, drift-checked), plan mode (edits and shell commands in a copy of the project, the shell confined to it by a kernel sandbox: Seatbelt on macOS, Landlock on Linux, network off; asking before each command where there is none; a projected diff, approve / reject / continue, drift detection and rebase; git worktrees or folder copies), an interactive terminal mode (streamed markdown transcript, @ mentions, approval dialogs, queued follow-ups and steering), sessions kept as a revision-protocol store per conversation (--continue, --resume, /tree, /fork, /rewind, /clone, /export) and headless -p runs with text, JSON or stream-JSON output, layered settings, AGENTS.md discovery and permission rules over ai-agent-protocol and agent-tools"
   :author "egao1980"
   :license "MIT"
   :depends-on (;; 0.16.1: a tool output can end the run (propose_plan, ai-agent-protocol#51);
@@ -52,15 +52,17 @@
                ;; Content-Encoding backends the async client advertises (cl-stack-code#29)
                (:version "http-encoding-zstd" "0.1.2") (:version "http-encoding-brotli" "0.1.2")
                (:version "http-encoding-snappy" "0.1.1")
-               ;; H4b; 0.7.7: sha256 expected_hash (lisp-mcp#40). lisp-mcp/agent has its own
-               ;; :version (0.7.4 in lisp-mcp 0.7.7), so its floor stays separate
-               (:version "lisp-mcp" "0.7.7")
-               (:version "lisp-mcp/agent" "0.7.3")
+               ;; H4b; 0.7.7: sha256 expected_hash (lisp-mcp#40).
+               ;; 0.8.0 (#97): sessions that are not Lisp (python, node, shell,
+               ;; powershell), with their own permission resources
+               (:version "lisp-mcp" "0.8.0")
+               (:version "lisp-mcp/agent" "0.8.0")
                ;; H3d
                (:version "rpc-protocol" "0.2.0")
                (:version "rpc-protocol-json" "0.1.1")
                (:version "rpc-backend-stdio" "0.2.0")
-               (:version "repl-protocol" "0.2.9")
+               ;; 0.4.1 (#97): runtime-neutral sessions
+               (:version "repl-protocol" "0.4.1")
                ;; 0.3.3: shell jobs do not inherit an --rpc child's stdio pipes on Windows
                ;; (egao1980/supervisor-protocol#9); 0.3.4: cmd.exe command lines verbatim
                (:version "process-backend-uiop" "0.3.4")
@@ -92,12 +94,22 @@
                ;; cl-stack-code/acp's (tests/acp-flag-test.lisp checks).
                (:feature (:or) (:version "acp-protocol" "0.1.0"))
                (:feature (:or) (:version "acp-backend-stdio" "0.1.1"))
+               ;; #97: install roots of the sessions that are not Lisp, as the two
+               ;; above are for --acp. lisp-mcp loads one the first time a
+               ;; session asks for its backend. Never loaded with the core.
+               (:feature (:or) (:version "repl-backend-python" "0.1.2"))
+               (:feature (:or) (:version "repl-backend-shell" "0.2.0"))
+               (:feature (:or) (:version "repl-backend-cdp" "0.1.1"))
+               (:feature (:or) (:version "repl-backend-powershell" "0.1.0"))
                ;; H5c-0: plan mode's tool policy (rules-and-logic)
                (:version "policy-protocol" "0.1.0")
                (:version "logic-backend-datalog" "0.1.0"))
   ;; H4b: --lisp-image spawn starts ros +Q run images that load swank / slynk
-  ;; (install roots, as in lisp-mcp; never dependencies).
-  :properties (:cl-repo (:ci (:with ("swank" "slynk"))))
+  ;; (install roots, as in lisp-mcp; never dependencies). #97: the backends
+  ;; of the sessions that are not Lisp are install roots too.
+  :properties (:cl-repo (:ci (:with ("swank" "slynk"
+                                     "repl-backend-python" "repl-backend-shell"
+                                     "repl-backend-cdp" "repl-backend-powershell"))))
   :serial t
   :pathname "src"
   :components ((:file "package")
@@ -254,6 +266,8 @@
                (:file "client-plan-test")
                (:file "rpc-test")
                (:file "rpc-process-test")
+               ;; #97: sessions that are not Lisp
+               (:file "runtime-session-test")
                ;; ACP-2: the --acp flag (the server is cl-stack-code/acp/tests)
                (:file "acp-flag-test")
                ;; H8d
@@ -417,6 +431,8 @@
                (:file "process-test")
                ;; H3e-2b
                (:file "mcp-requests-test")
+               ;; #97
+               (:file "runtime-session-test")
                ;; #67
                (:file "compile-test"))
   :perform (test-op (o c)

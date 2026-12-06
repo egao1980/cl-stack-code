@@ -1586,7 +1586,7 @@ goes back to the input)."
   (let ((link (%cp-image-link program))
         (run tui:*tui*))
     (when link
-      (%link-attach link (lambda (event) (tui:tui-send (image-event-message event) run)))))
+      (%link-attach link (lambda (event) (tui:tui-send (image-event-message event (session-label (%cp-settings program))) run)))))
   ;; H8d: the supervisor's events from now on.
   (%start-units-ui program tui:*tui*)
   ;; H3e-2a: the servers start in the background; unapproved project servers ask.

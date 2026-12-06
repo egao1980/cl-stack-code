@@ -112,33 +112,193 @@
   "--lisp-image is not available in preview mode yet (the image would not see the preview area)"
   "H5c-0: the CODE-USAGE-ERROR message of the image in preview mode.")
 
+;;; #97: sessions that are not Lisp (backend python, node, shell, powershell).
+;;;
+;;; - Settings: "session" (alias "lispImage"), --session (src/settings.lisp,
+;;;   src/arguments.lisp). They spawn only; attach is for swank and slynk.
+;;; - Code on such a session runs in its own process, outside the sandbox of
+;;;   the bash tool, with the power of the shell. lisp-mcp/agent gives it the
+;;;   resources "<language>:eval", "<language>:load:<name>" and
+;;;   "image:spawn:<backend>"; with no rule every call asks.
+;;; - CHECK-LISP-IMAGE-SETTINGS refuses such a session (CODE-USAGE-ERROR, exit
+;;;   2) in plan and preview mode, with attach or observe, with a program /
+;;;   command that does not go with the backend, when the policy below
+;;;   forbids its spawn, and when a deny rule covers
+;;;   repl-spawn(image:spawn:<backend>).
+;;; - The policy SESSION-CODE (policy-protocol) decides tool calls, whatever
+;;;   the settings' backend (the agent can spawn a session itself with
+;;;   repl-spawn). Facts: (mode <permission mode>), (bash denied) when a deny
+;;;   rule hides the bash tool, (session observe). It forbids the three
+;;;   resources above and an attach by ws:// URL in plan and preview mode and
+;;;   when bash is denied, and spawn / URL attach in observe mode.
+;;;   SESSION-PERMISSION-POLICY is its :permission-policy function;
+;;;   CODE-PERMISSION-POLICY (src/mcp.lisp) puts it first.
+;;; - START-LISP-IMAGE keeps what the connection said (language,
+;;;   implementation, version, context) in the settings object: SESSION-INFO.
+;;;   Descriptions, the prompt section, the banner, the status marker and the
+;;;   notices name the language ("python session") and never a Lisp backend or
+;;;   package.
+;;; - stream-json init: "session" {"name","kind","backend","language",
+;;;   "implementation","version","context","host","port","observe"} for every
+;;;   session; "lisp_image" stays for a Lisp image only.
+
+(defparameter +session-not-in-plan+
+  "a ~a session is not available in plan mode: its code runs outside the plan area and its sandbox"
+  "#97: the CODE-USAGE-ERROR message of a session that is not Lisp in plan mode (FORMAT: the backend).")
+
+(defparameter +session-not-in-preview+
+  "a ~a session is not available in preview mode: its code runs outside the preview area and its sandbox"
+  "#97: likewise in preview mode.")
+
+(defparameter +session-spawns-only+
+  "a ~a session starts with spawn only: attach and observe are for swank and slynk (the agent can attach with repl-connect, which asks)"
+  "#97: the CODE-USAGE-ERROR message of attach with a backend that is not Lisp.")
+
+(defparameter +session-program-needs-shell+
+  "session.program is for backend shell; backend ~a takes session.command"
+  "#97: the CODE-USAGE-ERROR message of program without backend shell.")
+
+(defparameter +session-command-not-for-shell+
+  "session.command is not for backend shell: use session.program (bash, zsh, sh or a path)"
+  "#97: the CODE-USAGE-ERROR message of command with backend shell.")
+
+(defparameter +session-area-feedback+
+  "Code for a session that is not Lisp cannot run in plan or preview mode: it runs in its own process, outside the area and its sandbox. Use bash, which is confined to the area."
+  "#97: the deny feedback of session code, loads, spawns and URL attaches in plan and preview mode.")
+
+(defparameter +session-bash-denied-feedback+
+  "A rule denies the bash tool. Code on a session that is not Lisp has the power of the shell, so the same rule denies it. Ask the user to run it, or to change the rule."
+  "#97: the deny feedback of session code, loads, spawns and URL attaches when bash is denied.")
+
+(defparameter +session-observe-feedback+
+  "This run only observes a Lisp image: a session that is not Lisp cannot be started or attached in observe mode."
+  "#97: the deny feedback of a spawn or URL attach in observe mode.")
+
+(defparameter +session-resource-patterns+
+  '(("eval" "*:eval") ("load" "*:load:*") ("spawn" "image:spawn:*")
+    ("attach-ws" "image:ws://*") ("attach-wss" "image:wss://*"))
+  "#97: (id-suffix glob) of the resources lisp-mcp/agent gives a call that
+runs or starts code outside a Lisp image.")
+
+;; :LAST-MATCH: a resource of the Lisp form scanner (\"lisp:calls x:eval\")
+;; ends at the last rule, a permit, which the adapter reads as no opinion.
+(setf (stack-policy:find-policy 'session-code)
+      (stack-policy:make-policy
+       :name "session-code"
+       :combining :last-match
+       :rules (append
+               (loop for (suffix glob) in +session-resource-patterns+
+                     collect `(forbid :id ,(format nil "area-~a" suffix) :resource ,glob
+                                      :when (or (mode plan) (mode preview))
+                                      :feedback ,+session-area-feedback+)
+                     collect `(forbid :id ,(format nil "bash-denied-~a" suffix) :resource ,glob
+                                      :when (bash denied)
+                                      :feedback ,+session-bash-denied-feedback+))
+               (loop for (suffix glob) in (cddr +session-resource-patterns+)
+                     collect `(forbid :id ,(format nil "observe-~a" suffix) :resource ,glob
+                                      :when (session observe)
+                                      :feedback ,+session-observe-feedback+))
+               '((permit :id "lisp-code" :resource (:prefix "lisp:"))))))
+
+(defun session-policy-context (settings &optional (mode (settings-permission-mode settings)))
+  "#97: the facts SESSION-CODE decides on for SETTINGS in permission MODE."
+  (append (list (list 'mode (permission-mode-name (or mode :default))))
+          (and (hidden-tool-names settings '("bash")) (list '(bash denied)))
+          (and (nth-value 2 (lisp-image-settings settings)) (list '(session observe)))))
+
+(defun session-permission-policy (settings)
+  "#97: the :permission-policy function of SESSION-CODE for SETTINGS, or NIL
+when no live session is on (no lisp tools are offered then)."
+  (and settings
+       (lisp-image-enabled-p settings)
+       (plan-mode-permission-policy :policy 'session-code
+                                    :context (session-policy-context settings))))
+
+(defun session-spawn-resource (backend)
+  "#97: lisp-mcp/agent's resource of repl-spawn with BACKEND."
+  (if (member backend +lisp-image-backend-names+ :test #'string=)
+      "image:spawn"
+      (format nil "image:spawn:~a" backend)))
+
+(defun %check-session-program (settings)
+  "#97: session.program goes with backend shell only, session.command with
+every other backend; else CODE-USAGE-ERROR."
+  (multiple-value-bind (image backend observe on-debugger program command)
+      (lisp-image-settings settings)
+    (declare (ignore image observe on-debugger))
+    (let ((shell (string= backend "shell")))
+      (cond ((and program (not shell))
+             (error 'code-usage-error
+                    :message (format nil +session-program-needs-shell+ backend)))
+            ((and command shell)
+             (error 'code-usage-error :message +session-command-not-for-shell+))
+            (t t)))))
+
+(defun %check-foreign-session (settings mode)
+  "#97: the product starts the session before the first turn, so the rules
+that would stop the agent's own repl-spawn are asked here: SESSION-CODE
+(bash denied) and the settings' deny rules. A refusal → CODE-USAGE-ERROR."
+  (let* ((backend (nth-value 1 (lisp-image-settings settings)))
+         (resource (session-spawn-resource backend))
+         (decision (stack-policy:evaluate-policy
+                    'session-code
+                    (list :action "repl-spawn" :resources (list resource)
+                          :context (session-policy-context settings mode)))))
+    (when (eq :forbid (stack-policy:decision-effect decision))
+      (error 'code-usage-error
+             :message (format nil "a ~a session cannot start: ~a" backend
+                              (stack-policy:decision-feedback decision))))
+    (multiple-value-bind (effect rule)
+        (agent:permission-rules-effect (settings-deny settings) "repl-spawn" (list resource))
+      (when (eq effect :deny)
+        (error 'code-usage-error
+               :message (format nil "a ~a session cannot start: the deny rule ~a(~a) covers repl-spawn(~a)"
+                                backend (agent:permission-rule-action rule)
+                                (agent:permission-rule-resource rule) resource))))
+    t))
+
 (defun check-lisp-image-settings (settings mode)
   "→ T when SETTINGS's lispImage goes with permission MODE; otherwise
 CODE-USAGE-ERROR (see the file header). H5c-0: refused in plan mode and in
-preview mode, each with its own text."
+preview mode, each with its own text. #97: a session that is not Lisp has its
+own texts and more checks (%CHECK-FOREIGN-SESSION)."
   (multiple-value-bind (image backend observe) (lisp-image-settings settings)
-    (declare (ignore backend))
-    (cond ((and observe (not (eq :attach (first image))))
-           (error 'code-usage-error :message +observe-needs-attach+))
-          ((and (member mode '(:plan :preview)) (lisp-image-enabled-p settings))
-           (error 'code-usage-error
-                  :message (if (eq mode :plan) +image-not-in-plan+ +image-not-in-preview+)))
-          (t t))))
+    (let ((foreign (foreign-session-p settings))
+          (enabled (lisp-image-enabled-p settings)))
+      (flet ((fail (control &rest args)
+               (error 'code-usage-error :message (apply #'format nil control args))))
+        (cond ((and foreign enabled (or observe (eq :attach (first image))))
+               (fail +session-spawns-only+ backend))
+              ((and observe (not (eq :attach (first image))))
+               (fail +observe-needs-attach+))
+              ((and (member mode '(:plan :preview)) enabled)
+               (if foreign
+                   (fail (if (eq mode :plan) +session-not-in-plan+ +session-not-in-preview+)
+                         backend)
+                   (fail (if (eq mode :plan) +image-not-in-plan+ +image-not-in-preview+))))
+              (t (when enabled
+                   (%check-session-program settings)
+                   (when foreign
+                     (%check-foreign-session settings mode)))
+                 t))))))
 
 (defun %condition-text (condition)
   "CONDITION's report, or its type when the report fails."
   (handler-case (princ-to-string condition)
     (error () (format nil "~a" (type-of condition)))))
 
-(defun %lisp-image-failure (image cause text)
+(defun %lisp-image-failure (image cause text &optional foreign-backend)
   "Signal LISP-IMAGE-ERROR for designator IMAGE with CAUSE (a condition or
-NIL) and the cause's TEXT."
+NIL) and the cause's TEXT. #97: with FOREIGN-BACKEND (a session that is not
+Lisp), \"cannot start the <backend> session: <cause>\"."
   (error 'lisp-image-error
          :image image :cause cause
-         :message (if (eq :attach (first image))
-                      (format nil "cannot attach to the Lisp image at ~a:~d: ~a"
-                              (second image) (third image) text)
-                      (format nil "cannot start the Lisp image: ~a" text))))
+         :message (cond (foreign-backend
+                         (format nil "cannot start the ~a session: ~a" foreign-backend text))
+                        ((eq :attach (first image))
+                         (format nil "cannot attach to the Lisp image at ~a:~d: ~a"
+                                 (second image) (third image) text))
+                        (t (format nil "cannot start the Lisp image: ~a" text)))))
 
 (defun make-code-lisp-tools (cwd settings &key on-image-event)
   "→ the LISP-MCP/AGENT:LISP-TOOLS for CWD and SETTINGS (see the file header)."
@@ -166,36 +326,109 @@ NIL) and the cause's TEXT."
                   (%lisp-image-failure image nil "every lisp tool is hidden by a deny rule"))
                 (make keep))))))))
 
+(defun %parse-session-info (text)
+  "#97: (:language L :implementation I :version V :context C) from the first
+line of a repl-spawn / repl-connect result, lisp-mcp's
+\"NAME: LANGUAGE IMPLEMENTATION VERSION, pid P, context C (spawned)\"; NIL
+when TEXT is not such a line. lisp-mcp/agent has no reader for a connection's
+info, so the text is the interface."
+  (let* ((line (%image-first-line text))
+         (start (search ": " line))
+         (pid (search ", pid " line))
+         (context (search ", context " line))
+         (end (search " (" line :from-end t)))
+    (when (and start pid context end (< start pid context end))
+      (let ((words (remove "" (uiop:split-string (subseq line (+ start 2) pid) :separator " ")
+                           :test #'string=)))
+        (when (>= (length words) 2)
+          (list :language (first words)
+                :implementation (format nil "~{~a~^ ~}" (butlast (rest words)))
+                :version (car (last words))
+                :context (subseq line (+ context (length ", context ")) end)))))))
+
+(defun %note-session-info (settings text)
+  "Keep %PARSE-SESSION-INFO of TEXT under :INFO in SETTINGS's session plist
+(the run's own merged settings object)."
+  (let ((info (%parse-session-info text)))
+    (when info
+      (setf (slot-value settings 'lisp-image)
+            (list* :info info (copy-list (settings-lisp-image settings)))))
+    info))
+
+(defun session-info (settings)
+  "#97: what the started session said about itself, a plist (:language
+:implementation :version :context) of strings, or NIL before
+START-LISP-IMAGE (and when its answer could not be read)."
+  (and settings (getf (settings-lisp-image settings) :info)))
+
+(defun session-language (settings)
+  "#97: the language of SETTINGS's session for people: the connection's own
+word (\"python\", \"javascript\", \"shell\") once it started, else the
+backend's name."
+  (or (getf (session-info settings) :language)
+      (nth-value 1 (lisp-image-settings settings))))
+
+(defun session-label (settings)
+  "#97: how notices, the banner and the status line name SETTINGS's session:
+\"λ image\" for a Lisp image, \"<language> session\" otherwise."
+  (if (foreign-session-p settings)
+      (format nil "~a session" (session-language settings))
+      "λ image"))
+
 (defun start-lisp-image (tools settings)
   "Spawn or attach SETTINGS's image on TOOLS. → the tool's result text;
-LISP-IMAGE-ERROR when it fails."
-  (multiple-value-bind (image backend) (lisp-image-settings settings)
+LISP-IMAGE-ERROR when it fails. #97: program / command go to repl-spawn, and
+what the connection said about itself is kept in SETTINGS (SESSION-INFO)."
+  (multiple-value-bind (image backend observe on-debugger program command)
+      (lisp-image-settings settings)
+    (declare (ignore observe on-debugger))
     (destructuring-bind (kind &optional host port) image
       (handler-case
-          (if (eq kind :attach)
-              (lt:call-lisp-tool tools "repl-connect"
-                                 (%json-object "host" host "port" port "backend" backend
-                                               "name" +lisp-image-connection+))
-              (lt:call-lisp-tool tools "repl-spawn"
-                                 (%json-object "backend" backend
-                                               "name" +lisp-image-connection+)))
+          (let ((text (if (eq kind :attach)
+                          (lt:call-lisp-tool tools "repl-connect"
+                                             (%json-object "host" host "port" port "backend" backend
+                                                           "name" +lisp-image-connection+))
+                          (lt:call-lisp-tool tools "repl-spawn"
+                                             (apply #'%json-object
+                                                    "backend" backend
+                                                    "name" +lisp-image-connection+
+                                                    (append (and program (list "program" program))
+                                                            (and command (list "command" command))))))))
+            (%note-session-info settings text)
+            text)
         ;; ERROR, not SERIOUS-CONDITION: an interrupt keeps its own exit.
         (error (e)
-          (%lisp-image-failure image e (%condition-text e)))))))
+          (%lisp-image-failure image e (%condition-text e)
+                               (and (foreign-session-p settings) backend)))))))
 
 (defun lisp-image-description (settings)
-  "\"image (spawned, swank)\", \"image (attached H:P, B[, observe])\"."
+  "\"image (spawned, swank)\", \"image (attached H:P, B[, observe])\". #97: a
+session that is not Lisp is \"python session (spawned, CPython 3.12.1,
+context __main__)\", or \"python session (spawned)\" before it started."
   (multiple-value-bind (image backend observe) (lisp-image-settings settings)
-    (if (eq :attach (first image))
-        (format nil "image (attached ~a:~d, ~a~:[~;, observe~])"
-                (second image) (third image) backend observe)
-        (format nil "image (spawned, ~a)" backend))))
+    (cond ((foreign-session-p settings)
+           (let ((info (session-info settings)))
+             (format nil "~a session (spawned~@[, ~a~]~@[, context ~a~])"
+                     (session-language settings)
+                     (and info (string-trim " " (format nil "~a ~a" (getf info :implementation)
+                                                        (getf info :version))))
+                     (getf info :context))))
+          ((eq :attach (first image))
+           (format nil "image (attached ~a:~d, ~a~:[~;, observe~])"
+                   (second image) (third image) backend observe))
+          (t (format nil "image (spawned, ~a)" backend)))))
 
 (defun %lisp-image-sections (tools settings)
-  "→ (\"# Lisp image…\"), the system prompt section for TOOLS."
-  (list (format nil "# Lisp image~%- Image: ~a~%~a"
-                (lisp-image-description settings)
-                (lt:lisp-tools-instructions tools))))
+  "→ (\"# Lisp image…\"), the system prompt section for TOOLS. #97: a session
+that is not Lisp gets \"# Live session\", with its language."
+  (list (if (foreign-session-p settings)
+            (format nil "# Live session~%- Session: ~a, connection \"~a\"~%- repl-eval and the other code tools take ~a source on this session. Each call asks the user first unless a rule allows it.~%~a"
+                    (lisp-image-description settings) +lisp-image-connection+
+                    (session-language settings)
+                    (lt:lisp-tools-instructions tools))
+            (format nil "# Lisp image~%- Image: ~a~%~a"
+                    (lisp-image-description settings)
+                    (lt:lisp-tools-instructions tools)))))
 
 (defun %lisp-image-object (settings)
   "The headless init event's \"lisp_image\" object for SETTINGS."
@@ -208,37 +441,75 @@ LISP-IMAGE-ERROR when it fails."
                     "port" (if attach (third image) :null)
                     "observe" (and observe t)))))
 
+(defun %session-object (settings)
+  "#97: the headless init event's \"session\" object for SETTINGS: the
+\"lisp_image\" keys, then what the connection said (null before it did)."
+  (multiple-value-bind (image backend observe) (lisp-image-settings settings)
+    (let ((attach (eq :attach (first image)))
+          (info (session-info settings)))
+      (flet ((said (key) (or (getf info key) :null)))
+        (%json-object "name" +lisp-image-connection+
+                      "kind" (if attach "attach" "spawn")
+                      "backend" backend
+                      "language" (said :language)
+                      "implementation" (said :implementation)
+                      "version" (said :version)
+                      "context" (said :context)
+                      "host" (if attach (second image) :null)
+                      "port" (if attach (third image) :null)
+                      "observe" (and observe t))))))
+
+(defun %session-init-keys (settings)
+  "#97: the init event's keys for SETTINGS's session: \"session\" always,
+\"lisp_image\" (H4b) for a Lisp image."
+  (append (and (not (foreign-session-p settings))
+               (list "lisp_image" (%lisp-image-object settings)))
+          (list "session" (%session-object settings))))
+
 (defun lisp-image-state (settings)
   "→ the interactive state's image plist for SETTINGS: (:name \"image\"
 :description (LISP-IMAGE-DESCRIPTION) :observe B :on-debugger P :debuggers ()),
-or NIL when the image is off."
+or NIL when the image is off. #97: a session that is not Lisp adds :LABEL
+(SESSION-LABEL), which the banner and the status marker show."
   (when (lisp-image-enabled-p settings)
     (multiple-value-bind (image backend observe on-debugger) (lisp-image-settings settings)
       (declare (ignore image backend))
-      (list :name +lisp-image-connection+
-            :description (lisp-image-description settings)
-            :observe (and observe t)
-            :on-debugger on-debugger
-            :debuggers '()))))
+      (append (list :name +lisp-image-connection+
+                    :description (lisp-image-description settings)
+                    :observe (and observe t)
+                    :on-debugger on-debugger
+                    :debuggers '())
+              (and (foreign-session-p settings)
+                   (list :label (session-label settings)))))))
 
 (defun %image-first-line (text)
   (let ((text (or text "")))
     (subseq text 0 (or (position #\Newline text) (length text)))))
 
-(defun image-event-notice (event)
-  "The transcript notice for a queued LISP-MCP/AGENT:IMAGE-EVENT."
-  (ecase (lt:image-event-kind event)
-    (:debugger
-     (format nil "λ image entered the debugger (thread ~a, level ~a): ~a"
-             (lt:image-event-thread event) (lt:image-event-level event)
-             (%image-first-line (lt:image-event-condition event))))
-    (:job
-     (format nil "λ image: job ~a ~(~a~)"
-             (lt:image-event-job event) (lt:image-event-job-state event)))
-    (:debugger-return nil)))
+(defun image-event-notice (event &optional label)
+  "The transcript notice for a queued LISP-MCP/AGENT:IMAGE-EVENT. #97: LABEL
+(SESSION-LABEL; default \"λ image\") names the product's session. With the
+label of a session that is not Lisp, an event of another connection (one the
+agent started) is named by that connection."
+  (let ((who (cond ((null label) "λ image")
+                   ((or (string= label "λ image")
+                        (equal (lt:image-event-connection event) +lisp-image-connection+)
+                        (null (lt:image-event-connection event)))
+                    label)
+                   (t (format nil "session ~a" (lt:image-event-connection event))))))
+    (ecase (lt:image-event-kind event)
+      (:debugger
+       (format nil "~a entered the debugger (thread ~a, level ~a): ~a"
+               who (lt:image-event-thread event) (lt:image-event-level event)
+               (%image-first-line (lt:image-event-condition event))))
+      (:job
+       (format nil "~a: job ~a ~(~a~)"
+               who (lt:image-event-job event) (lt:image-event-job-state event)))
+      (:debugger-return nil))))
 
-(defun image-event-message (event)
-  "The core event for EVENT: (:image-event …) or (:image-return …)."
+(defun image-event-message (event &optional label)
+  "The core event for EVENT: (:image-event …) or (:image-return …). #97:
+LABEL goes to IMAGE-EVENT-NOTICE."
   (if (eq :debugger-return (lt:image-event-kind event))
       (list :image-return
             :connection (lt:image-event-connection event)
@@ -251,24 +522,29 @@ or NIL when the image is off."
             :level (lt:image-event-level event)
             :condition (lt:image-event-condition event)
             :job (lt:image-event-job event)
-            :notice (image-event-notice event))))
+            :notice (image-event-notice event label))))
 
 (defun image-banner-text (state)
   "NIL, or \"λ image is in the debugger: <condition> (thread T)\" for the
-newest debugger of STATE-IMAGE, with \" (+K more)\" when K more wait."
+newest debugger of STATE-IMAGE, with \" (+K more)\" when K more wait. #97:
+the state's :LABEL replaces \"λ image\" (\"python session is in the
+debugger: …\")."
   (let ((debuggers (getf (state-image state) :debuggers)))
     (when debuggers
       (let ((newest (first debuggers)))
-        (format nil "λ image is in the debugger: ~a (thread ~a)~@[ (+~d more)~]"
+        (format nil "~a is in the debugger: ~a (thread ~a)~@[ (+~d more)~]"
+                (getf (state-image state) :label "λ image")
                 (%image-first-line (getf newest :condition))
                 (getf newest :thread)
                 (and (rest debuggers) (length (rest debuggers))))))))
 
 (defun %image-marker (state)
   "The status line's image marker: \"λ image\", \"λ image (observe)\",
-\"λ image (debugger)\" or \"λ image (observe, debugger)\"."
+\"λ image (debugger)\" or \"λ image (observe, debugger)\". #97: the state's
+:LABEL replaces \"λ image\" (\"python session (debugger)\")."
   (let ((image (state-image state)))
-    (format nil "λ image~@[ (~{~a~^, ~})~]"
+    (format nil "~a~@[ (~{~a~^, ~})~]"
+            (getf image :label "λ image")
             (remove nil (list (and (getf image :observe) "observe")
                               (and (getf image :debuggers) "debugger"))))))
 

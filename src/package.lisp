@@ -682,9 +682,16 @@
    #:test-plan-commands
    #:plan-test-commands
    #:plan-test-command-policy
-   #:plan-test-command-permits-p))
+   #:plan-test-command-permits-p
+   #:+session-backend-names+
+   #:foreign-session-p
+   #:session-info
+   #:session-label
+   #:session-code
+   #:session-permission-policy
+   #:session-policy-context))
 
 (in-package #:cl-stack-code)
 
-(defparameter +version+ "0.18.5"
+(defparameter +version+ "0.19.0"
   "The product version, as in the .asd.")

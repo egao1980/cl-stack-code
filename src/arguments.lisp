@@ -144,6 +144,8 @@ ours to rebind, so it goes in as :BACKEND)."
            (opt "lisp-image" "Live Lisp image for the lisp tools: spawn, attach:[HOST:]PORT or off")
            (opt "lisp-observe" "With --lisp-image attach:…: the lisp tools only observe the image"
                 :kind :flag)
+           ;; #97
+           (opt "session" "Live session for the agent: spawn, attach:[HOST:]PORT, off, or a backend to spawn (swank, slynk, python, node, shell, powershell)")
            ;; H3d
            (opt "rpc" "Serve JSON-RPC 2.0 on stdin/stdout (sessions, turns, approvals; see the docs)"
                 :kind :flag)
@@ -165,14 +167,25 @@ ours to rebind, so it goes in as :BACKEND)."
            (opt "retry" "With --resume or --continue and no prompt: re-send the session's failed last turn"
                 :kind :flag)))))
 
-(defun %lisp-image-flag (value observe)
+(defun %lisp-image-flag (value observe &optional session)
   "H4b: the flag layer's lispImage plist from --lisp-image VALUE and
 --lisp-observe; a VALUE PARSE-LISP-IMAGE-DESIGNATOR refuses →
-CODE-USAGE-ERROR \"unknown --lisp-image \\\"X\\\": use spawn, attach:[HOST:]PORT or off\"."
+CODE-USAGE-ERROR \"unknown --lisp-image \\\"X\\\": use spawn, attach:[HOST:]PORT or off\".
+#97: --session SESSION is the same flag under its neutral name, and also
+takes a backend name (\"python\" = spawn with backend python). Both flags →
+CODE-USAGE-ERROR."
+  (when (and value session)
+    (%usage-fail "--session and --lisp-image are the same flag: give one"))
   (append (when value
             (list :image (or (parse-lisp-image-designator value)
                              (%usage-fail "unknown --lisp-image ~s: use spawn, attach:[HOST:]PORT or off"
                                           value))))
+          (when session
+            (if (member session +session-backend-names+ :test #'string=)
+                (list :image (list :spawn) :backend session)
+                (list :image (or (parse-lisp-image-designator session)
+                                 (%usage-fail "unknown --session ~s: use spawn, attach:[HOST:]PORT, off or a backend (~{~a~^, ~})"
+                                              session +session-backend-names+)))))
           (when observe (list :observe t))))
 
 (defun %model-param-flags (values)
@@ -314,7 +327,8 @@ are present is checked by RUN-CLI, not here."
                     :model-params (%model-param-flags (get-opt :model-param))
                     ;; H4b
                     :lisp-image (%lisp-image-flag (get-opt :lisp-image)
-                                                  (get-opt :lisp-observe))
+                                                  (get-opt :lisp-observe)
+                                                  (get-opt :session))
                     ;; R4d-4b
                     :sandbox (and (get-opt :allow-network) (list :network :allow))
                     ;; H3e-1
