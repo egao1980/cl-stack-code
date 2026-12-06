@@ -331,17 +331,20 @@ the rule engine's."
   "The run's :permission-policy: SETTINGS-PERMISSION-POLICY, and in plan and
 preview mode the MCP plan policy (MCP tools act outside the area in both).
 H5c-0: in plan mode both apply; each only tightens, so the first one with an
-opinion answers."
-  (let ((mode-policy (settings-permission-policy settings))
-        (mcp-policy (and (member (settings-permission-mode settings) '(:plan :preview))
-                         #'%mcp-plan-mode-policy)))
-    (if (and mode-policy mcp-policy)
+opinion answers. #97: with a live session on, SESSION-PERMISSION-POLICY comes
+first (code for a session that is not Lisp, src/lisp-image.lisp)."
+  (let ((policies (remove nil
+                          (list (session-permission-policy settings)
+                                (settings-permission-policy settings)
+                                (and (member (settings-permission-mode settings) '(:plan :preview))
+                                     #'%mcp-plan-mode-policy)))))
+    (if (rest policies)
         (lambda (action resources effect)
-          (multiple-value-bind (decided rule) (funcall mode-policy action resources effect)
-            (if decided
-                (values decided rule)
-                (funcall mcp-policy action resources effect))))
-        (or mode-policy mcp-policy))))
+          (dolist (policy policies nil)
+            (multiple-value-bind (decided rule) (funcall policy action resources effect)
+              (when decided
+                (return (values decided rule))))))
+        (first policies))))
 
 (defparameter +mcp-statuses+
   '(:pending :connecting :connected :failed :disabled :unapproved :rejected

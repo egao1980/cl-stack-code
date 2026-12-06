@@ -276,7 +276,8 @@ Exit 1.")
           :documentation "The condition that stopped it, or NIL."))
   (:documentation "The product could not start its Lisp image:
 \"cannot start the Lisp image: <cause>\" (spawn) or \"cannot attach to the
-Lisp image at HOST:PORT: <cause>\" (attach). Exit 1.")
+Lisp image at HOST:PORT: <cause>\" (attach). #97: for a session that is not
+Lisp, \"cannot start the <backend> session: <cause>\". Exit 1.")
   (:report (lambda (c s)
              (format s "~a" (or (code-error-message c) "cannot start the Lisp image")))))
 

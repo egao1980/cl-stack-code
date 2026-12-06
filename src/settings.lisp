@@ -193,7 +193,30 @@ defaults applied: enabled T, keep +DEFAULT-CHECKPOINT-KEEP+, kind :AUTO."
 ;;; or "lispImage.onDebugger".
 
 (defparameter +lisp-image-backend-names+ '("swank" "slynk")
-  "H4b: the lispImage.backend values.")
+  "H4b: the backends of a Lisp image.")
+
+;;; #97: sessions that are not Lisp.
+;;;
+;;;   "session": {"image": "spawn", "backend": "python", "command": "uv run python"}
+;;;
+;;; - "session" is the neutral name of the object; "lispImage" is its alias.
+;;;   One file with both → SETTINGS-ERROR, key "lispImage". Across files and
+;;;   flags they are one object, merged per key.
+;;; - backend  also "python", "node", "shell", "powershell"
+;;;            (+SESSION-BACKEND-NAMES+). These spawn only.
+;;; - program  shell only: "bash" (default), "zsh", "sh" or a path.
+;;; - command  the interpreter and its leading arguments (not for shell).
+;;; - program and command are read from the user file only (LOAD-SETTINGS):
+;;;   a repository cannot choose the program that starts.
+;;; - Key paths in errors use the name the file used: "session.backend" or
+;;;   "lispImage.backend".
+
+(defparameter +foreign-session-backend-names+ '("python" "node" "shell" "powershell")
+  "#97: the backends of a session that is not Lisp.")
+
+(defparameter +session-backend-names+
+  (append +lisp-image-backend-names+ +foreign-session-backend-names+)
+  "#97: the session.backend / lispImage.backend values.")
 
 (defparameter +on-debugger-names+ '("turn" "notice")
   "H4b: the lispImage.onDebugger values.")
@@ -220,46 +243,78 @@ colon."
                   (list :attach host port))))
           (t nil))))
 
-(defun %parse-lisp-image (file value)
-  (unless (hash-table-p value)
-    (%settings-fail file "lispImage" "must be an object with image, backend, observe and onDebugger"))
-  (let ((out '()))
-    (multiple-value-bind (image present) (%json-present value "image")
-      (when present
-        (let ((designator (parse-lisp-image-designator image)))
-          (unless designator
-            (%settings-fail file "lispImage.image"
-                            "must be \"off\", \"spawn\" or \"attach:[HOST:]PORT\""))
-          (setf out (list* :image designator out)))))
-    (multiple-value-bind (backend present) (%json-present value "backend")
-      (when present
-        (unless (and (stringp backend)
-                     (member backend +lisp-image-backend-names+ :test #'string=))
-          (%settings-fail file "lispImage.backend" "must be one of ~{~a~^, ~}"
-                          +lisp-image-backend-names+))
-        (setf out (list* :backend backend out))))
-    (multiple-value-bind (observe present) (%json-present value "observe")
-      (when present
-        (unless (member observe '(t nil))
-          (%settings-fail file "lispImage.observe" "must be true or false"))
-        (setf out (list* :observe observe out))))
-    (multiple-value-bind (policy present) (%json-present value "onDebugger")
-      (when present
-        (unless (and (stringp policy) (member policy +on-debugger-names+ :test #'string=))
-          (%settings-fail file "lispImage.onDebugger" "must be one of ~{~a~^, ~}"
-                          +on-debugger-names+))
-        (setf out (list* :on-debugger (intern (string-upcase policy) :keyword) out))))
-    out))
+(defun %parse-lisp-image (file value &optional (name "lispImage"))
+  "→ the session plist of VALUE, the object under key NAME (\"lispImage\" or
+\"session\")."
+  (flet ((key (sub) (format nil "~a.~a" name sub)))
+    (unless (hash-table-p value)
+      (%settings-fail file name "must be an object with image, backend, observe and onDebugger"))
+    (let ((out '()))
+      (multiple-value-bind (image present) (%json-present value "image")
+        (when present
+          (let ((designator (parse-lisp-image-designator image)))
+            (unless designator
+              (%settings-fail file (key "image")
+                              "must be \"off\", \"spawn\" or \"attach:[HOST:]PORT\""))
+            (setf out (list* :image designator out)))))
+      (multiple-value-bind (backend present) (%json-present value "backend")
+        (when present
+          (unless (and (stringp backend)
+                       (member backend +session-backend-names+ :test #'string=))
+            (%settings-fail file (key "backend") "must be one of ~{~a~^, ~}"
+                            +session-backend-names+))
+          (setf out (list* :backend backend out))))
+      (multiple-value-bind (observe present) (%json-present value "observe")
+        (when present
+          (unless (member observe '(t nil))
+            (%settings-fail file (key "observe") "must be true or false"))
+          (setf out (list* :observe observe out))))
+      (multiple-value-bind (policy present) (%json-present value "onDebugger")
+        (when present
+          (unless (and (stringp policy) (member policy +on-debugger-names+ :test #'string=))
+            (%settings-fail file (key "onDebugger") "must be one of ~{~a~^, ~}"
+                            +on-debugger-names+))
+          (setf out (list* :on-debugger (intern (string-upcase policy) :keyword) out))))
+      ;; #97
+      (dolist (sub '(("program" . :program) ("command" . :command)))
+        (multiple-value-bind (text present) (%json-present value (car sub))
+          (when present
+            (unless (and (stringp text)
+                         (plusp (length (string-trim '(#\Space #\Tab) text))))
+              (%settings-fail file (key (car sub)) "must be a string that is not empty"))
+            (setf out (list* (cdr sub) text out)))))
+      out)))
+
+(defun %parse-session-object (file object)
+  "#97: the session plist of settings OBJECT, from \"session\" or its alias
+\"lispImage\"; NIL when neither is there. Both → SETTINGS-ERROR."
+  (multiple-value-bind (session session-p) (%json-present object "session")
+    (multiple-value-bind (image image-p) (%json-present object "lispImage")
+      (cond ((and session-p image-p)
+             (%settings-fail file "lispImage"
+                             "is the old name of \"session\": keep one of the two in a file"))
+            (session-p (%parse-lisp-image file session "session"))
+            (image-p (%parse-lisp-image file image "lispImage"))
+            (t nil)))))
 
 (defun lisp-image-settings (settings)
-  "→ (values image backend observe on-debugger) of SETTINGS's lispImage
-object with the defaults applied: image (:OFF), backend \"swank\", observe
-NIL, on-debugger :TURN."
+  "→ (values image backend observe on-debugger program command) of SETTINGS's
+session (lispImage) object with the defaults applied: image (:OFF), backend
+\"swank\", observe NIL, on-debugger :TURN, program and command NIL (#97)."
   (let ((plist (and settings (settings-lisp-image settings))))
     (values (getf plist :image (list :off))
             (getf plist :backend "swank")
             (getf plist :observe nil)
-            (getf plist :on-debugger :turn))))
+            (getf plist :on-debugger :turn)
+            (getf plist :program nil)
+            (getf plist :command nil))))
+
+(defun foreign-session-p (settings)
+  "#97: true when SETTINGS's session backend is not a Lisp image's (python,
+node, shell, powershell)."
+  (and (member (nth-value 1 (lisp-image-settings settings))
+               +foreign-session-backend-names+ :test #'string=)
+       t))
 
 (defun lisp-image-enabled-p (settings)
   "True when SETTINGS's lispImage.image is spawn or attach."
@@ -558,8 +613,7 @@ ignored. Rules are parsed with PARSE-PERMISSION-RULE."
                     (and present (%parse-env file value))))
              (checkpoints (multiple-value-bind (value present) (%json-present object "checkpoints")
                             (and present (%parse-checkpoints file value))))
-             (lisp-image (multiple-value-bind (value present) (%json-present object "lispImage")
-                           (and present (%parse-lisp-image file value))))
+             (lisp-image (%parse-session-object file object))
              (model-params (multiple-value-bind (value present)
                                (%json-present object "modelParams")
                              (and present (%parse-model-params file value))))
@@ -726,12 +780,20 @@ H3e-1: so are their skillDirs and contextFiles (dropped from project and local).
 
 (defun %without-sandbox (layer)
   "LAYER (a SETTINGS or NIL) with its sandbox object, skillDirs and contextFiles
-unset (H3e-1: the user-only keys)."
-  (if (and layer (or (settings-sandbox layer) (settings-skill-dirs layer)
-                     (settings-context-files layer)))
-      (let ((copy (merge-settings layer)))
-        (setf (slot-value copy 'sandbox) nil
-              (slot-value copy 'skill-dirs) nil
-              (slot-value copy 'context-files) nil)
-        copy)
-      layer))
+unset (H3e-1: the user-only keys). #97: also the session's program and
+command (a repository cannot choose the program a session starts)."
+  (flet ((session-program-p (layer)
+           (let ((plist (settings-lisp-image layer)))
+             (or (getf plist :program) (getf plist :command)))))
+    (if (and layer (or (settings-sandbox layer) (settings-skill-dirs layer)
+                       (settings-context-files layer) (session-program-p layer)))
+        (let ((copy (merge-settings layer)))
+          (setf (slot-value copy 'sandbox) nil
+                (slot-value copy 'skill-dirs) nil
+                (slot-value copy 'context-files) nil
+                (slot-value copy 'lisp-image)
+                (loop for (key value) on (settings-lisp-image copy) by #'cddr
+                      unless (member key '(:program :command))
+                        append (list key value)))
+          copy)
+        layer)))

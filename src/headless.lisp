@@ -1871,7 +1871,7 @@ DISCOVERY and INSTRUCTION-SET give \"imports\", \"skills\", \"rules\",
             ;; H3f: the limits (always present when given).
             resilience
             ;; H4b: only with the image on.
-            (and image-settings (list "lisp_image" (%lisp-image-object image-settings)))
+            (and image-settings (%session-init-keys image-settings))
             ;; H3e-2a: only with at least one server (MCP-SERVERS: the connections).
             (and mcp-servers
                  (list "mcp_servers" (map 'vector #'mcp-connection-object mcp-servers)))

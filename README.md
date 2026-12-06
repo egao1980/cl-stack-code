@@ -22,6 +22,65 @@ cl-stack-code -p "fix the failing test" --output-format stream-json --permission
   - Settings, read from the user file and the flags only (a project's own files cannot widen its sandbox): `"sandbox": {"network": "none" | "allow", "extraWritable": ["/abs/dir", "~/cache"], "failIfUnavailable": false}`. With `failIfUnavailable: true` a plan that cannot be confined is refused (`-p` exits 1 before the model is called), and a mid-session refusal denies `bash` / `job_input` from the next turn instead of asking.
   - stream-json: the preview `opened` / `reopened` event (and a plan document's `opened` event) carries `"sandbox": {"status": "confined" | "unavailable" | "refused", "backend", "network", "writable", "reason"}`.
 
+## Live sessions (`session`, 0.19.0)
+
+```
+cl-stack-code --session spawn              # an SBCL image (Swank)
+cl-stack-code --session python             # a Python session
+cl-stack-code --lisp-image attach:4005     # the old flag name still works
+```
+
+The agent can work in a live process next to the file and shell tools: a Lisp image, or since 0.19.0 a Python, Node.js, shell or PowerShell session. The tools are [lisp-mcp](https://github.com/egao1980/lisp-mcp)'s (`repl-eval`, `debug-backtrace`, `inspect`, …) over [repl-protocol](https://github.com/egao1980/repl-protocol).
+
+Settings:
+
+```json
+{"session": {"image": "spawn", "backend": "python", "command": "uv run python"}}
+```
+
+| Key | Values | Meaning |
+|---|---|---|
+| `image` | `"off"` (default), `"spawn"`, `"attach:[HOST:]PORT"` | start a session, or attach to a running Swank / Slynk server |
+| `backend` | `"swank"` (default), `"slynk"`, `"python"`, `"node"`, `"shell"`, `"powershell"` | what runs in it |
+| `program` | `"bash"` (default), `"zsh"`, `"sh"`, a path | backend `shell` only |
+| `command` | a program and its first arguments | the interpreter, for every backend but `shell` |
+| `observe` | `true` / `false` | with `attach:`, the tools only look at a Lisp image (`--lisp-observe`) |
+| `onDebugger` | `"turn"` (default), `"notice"` | interactive mode: what an event from the session does while no turn runs |
+
+- `session` is the name of the object since 0.19.0. `lispImage` is its old name and still works, with the same keys. One settings file with both is an error. Across files and flags they are one object, merged key by key.
+- `--session VALUE` takes `spawn`, `attach:[HOST:]PORT`, `off`, or a backend name (`--session python` spawns a Python session). `--lisp-image` takes the first three. Give one of the two flags.
+- `program` and `command` are read from the user settings file only. A repository's own settings files cannot choose the program that starts.
+- The connection name is `image`. The banner, the status line and the stream-json init event (`"session": {"backend", "language", "implementation", "version", "context", …}`) show what the session said about itself. `"lisp_image"` stays in the init event for a Lisp image.
+
+### Sessions that are not Lisp
+
+```
+cl-stack-code -p "why does parse() fail on empty input?" --session python \
+  --allowed-tools "repl-eval(python:eval)"
+```
+
+Here the agent can import the project's module, call `parse("")`, stop at the error and read the backtrace and the locals with the debug tools.
+
+- Needs the program on `PATH`: `python3` 3.9+, `node`, `bash` / `zsh` / `sh`, `pwsh` (or Windows PowerShell 5.1).
+- The backend systems (`repl-backend-python`, `repl-backend-shell`, `repl-backend-cdp`, `repl-backend-powershell`) come with an OCI install of `cl-stack-code`. They load the first time a session asks for them.
+- These sessions spawn only. `attach:` and `observe` are for Swank and Slynk. The agent can attach to a running helper with `repl-connect`, which asks.
+- Python, Node.js and PowerShell 7 stop at an error like a Lisp image does. A shell has no debugger: the value of `repl-eval` is the exit status.
+
+Security notes. Please read them before you allow anything:
+
+- Code sent to such a session runs in its own process with your rights. It is as powerful as the `bash` tool, and the sandbox that confines `bash` in plan and preview mode does not cover it.
+- With no rule, every call that runs code asks first (`repl-eval`, `debug-eval-in-frame`, `inspect` with code, `repl-load-system`, `repl-compile`, `repl-trace`). Headless `-p` cannot ask, so it refuses the call. Over the SDK, `--rpc` and `--acp` the ask is an approval request.
+- Rules use the tool name and the resource, as for every tool:
+  - `"repl-eval(python:eval)"` allows Python code; `"*(shell:eval)"` in `deny` refuses shell code from every tool
+  - the resources are `python:eval`, `javascript:eval`, `shell:eval`, `powershell:eval`, `<language>:load:<name>` for `repl-load-system`, and `image:spawn:<backend>` for `repl-spawn`
+  - `"repl-eval"` alone allows code on every session, Lisp or other
+- `bypassPermissions` approves these calls, as it approves `bash`.
+- Plan mode and preview mode refuse a session that is not Lisp: the run does not start (exit 2). If you switch to one of them later in the interactive mode, the session tools are not offered there; the SDK, `--rpc` and `--acp` refuse the switch.
+- A deny rule on the whole `bash` tool (`"bash"`) also denies code, loads and spawns on these sessions, in every mode, and such a session does not start. A rule on some commands (`"bash(rm *)"`) does not reach session code: the code is not a command line that the rule could match. It still asks unless you allow it.
+- The agent can start a session itself with `repl-spawn` when any session is on. The same rules apply to it.
+- The look-up tools (`repl-describe`, `repl-documentation`, `repl-arglist`, `repl-apropos`, `repl-complete`, `repl-find-definitions`) never ask. On a Lisp image they only read. On other runtimes some of them can run code the session already holds: a Python property or `__repr__`, a JavaScript getter, a shell `DEBUG` trap, a PowerShell script property. The table is in the [lisp-mcp README](https://github.com/egao1980/lisp-mcp#sessions-that-are-not-lisp-080). They never run code given in the call.
+- Decisions about these sessions come from a `policy-protocol` policy, `session-code` (`src/lisp-image.lisp`).
+
 ## In-process models (`llama-cpp:`, `vllm-cpp:`, 0.18.0)
 
 ```

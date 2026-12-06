@@ -2286,7 +2286,17 @@ working directory's system prompt from it."
                       (%json-object "image" (%image-designator-name image)
                                     "backend" backend
                                     "observe" (and observe t)
-                                    "onDebugger" (%keyword-name on-debugger))))
+                                    "onDebugger" (%keyword-name on-debugger)))
+        ;; #97: the same object under its neutral name, with program and command
+        "session"
+        (multiple-value-bind (image backend observe on-debugger program command)
+            (lisp-image-settings settings)
+          (%json-object "image" (%image-designator-name image)
+                        "backend" backend
+                        "observe" (and observe t)
+                        "onDebugger" (%keyword-name on-debugger)
+                        "program" (or program :null)
+                        "command" (or command :null))))
        "files" (map 'vector #'uiop:native-namestring (settings-files settings))))))
 
 (defun %client-settings-at (client cwd)
