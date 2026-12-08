@@ -1,17 +1,18 @@
 (defsystem "cl-stack-code"
-  :version "0.20.0"
+  :version "0.20.1"
   :description "Coding agent CLI on cl-stack: a supervisor per session (shell jobs, servers and subagents as units with capped rotated logs; a TUI process panel (/ps, Ctrl-P) to follow, search, stop, restart and feed them, the same model over --rpc units/* methods, both behind the agent's unit_control permission rules), an SDK and a JSON-RPC 2.0 server over stdio (--rpc) on one core: sessions, turns with streamed events, approvals answered by the caller, steering, interrupts, plans, checkpoints and rewinds, the same event shapes as stream-JSON; a live Lisp image for the agent (lisp-mcp/agent tools, debugger entries in other threads delivered to the agent's inbox, restarts gated by permission rules) or a Python, Node.js, shell or PowerShell session (its code asks first and follows the rules on the shell), checkpoints (every turn that changes files records a composite revision of the conversation and the files: a pathlib snapshot, a git commit on a private ref, or a jj working-copy commit) and per-part rewinds (conversation, files or both, drift-checked), plan mode (edits and shell commands in a copy of the project, the shell confined to it by a kernel sandbox: Seatbelt on macOS, Landlock on Linux, network off; asking before each command where there is none; a projected diff, approve / reject / continue, drift detection and rebase; git worktrees or folder copies), an interactive terminal mode (streamed markdown transcript, @ mentions, approval dialogs, queued follow-ups and steering), sessions kept as a revision-protocol store per conversation (--continue, --resume, /tree, /fork, /rewind, /clone, /export) and headless -p runs with text, JSON or stream-JSON output, layered settings, AGENTS.md discovery and permission rules over ai-agent-protocol and agent-tools"
   :author "egao1980"
   :license "MIT"
   :depends-on (;; 0.16.1: a tool output can end the run (propose_plan, ai-agent-protocol#51);
                ;; 0.17.0 (H3e-2b): deferred tool loading (ai-agent-protocol#44)
-               (:version "ai-agent-protocol" "0.19.0")
+               ;; 0.20.1: agent:glob-match-p (one linear matcher, #24)
+               (:version "ai-agent-protocol" "0.21.0")
                ;; platform.lisp: Mach exception ports (macOS)
                "cffi"
                ;; TLS in the built binary: 3.5.9.4 drops the build image's SSL_CTX on save
                (:version "cl-stack-ssl" "3.5.9.4")
                ;; 0.4.1: writes to one path serialized across concurrent tool calls (#30)
-               (:version "agent-tools" "0.4.1")
+               (:version "agent-tools" "0.4.2")
                (:version "llm-protocol" "0.7.1")
                ;; 0.6.1: bare `anthropic` defaults to claude-opus-5-5, not the retired
                ;; claude-sonnet-4-20250514 (llm-protocol-anthropic#15)
@@ -22,12 +23,16 @@
                (:version "cli-backend-clingon" "0.2.0")
                "json-protocol"
                "json-backend-jzon"
-               (:version "cl-stack-pathlib" "0.8.0")
+               ;; 0.20.1: fs-chmod for plan files (#24)
+               (:version "cl-stack-pathlib" "0.11.0")
                (:version "diff-protocol" "0.3.0")
                (:version "revision-protocol" "0.4.0")
                (:version "revision-backend-git" "0.5.1")
                (:version "revision-backend-jj" "0.3.1")
-               (:version "datetime-protocol" "0.1.3")
+               ;; 0.20.1: print-rfc3339 :fraction-digits (#24)
+               (:version "datetime-protocol" "0.6.0")
+               ;; 0.20.1: xml-escape for prompt-tag attributes (#24)
+               (:version "xml-protocol" "0.2.0")
                (:version "tui-protocol" "0.2.0")
                "tui-protocol/widgets"
                (:version "tui-markdown" "0.2.0")
@@ -57,8 +62,9 @@
                ;; H4b; 0.7.7: sha256 expected_hash (lisp-mcp#40).
                ;; 0.8.0 (#97): sessions that are not Lisp (python, node, shell,
                ;; powershell), with their own permission resources
-               (:version "lisp-mcp" "0.8.0")
-               (:version "lisp-mcp/agent" "0.8.0")
+               ;; 0.20.1: make-lisp-tools :tools :all (lisp-mcp#21)
+               (:version "lisp-mcp" "0.9.0")
+               (:version "lisp-mcp/agent" "0.9.0")
                ;; H3d
                (:version "rpc-protocol" "0.2.0")
                (:version "rpc-protocol-json" "0.1.1")

@@ -279,10 +279,7 @@ and group / other +x where readable, as git does; clear all three)."
                       (logior perm #o100 (ash (logand perm #o044) -2))
                       (logandc2 perm #o111))))
         (unless (= new perm)
-          #+(and sbcl unix) (sb-posix:chmod (uiop:native-namestring pathname) new)
-          #-(and sbcl unix)
-          (uiop:run-program (list "chmod" (format nil "~o" new)
-                                  (uiop:native-namestring pathname))))))))
+          (p:fs-chmod fs pathname new))))))
 
 (defun %prune-empty-parents (top rel)
   "Remove the parent directories of REL under TOP left empty, bottom-up;

@@ -143,7 +143,7 @@ path, no \"..\", nothing whose truename leaves ROOT."
   (let* ((content (string-right-trim '(#\Space #\Tab #\Newline #\Return #\Page) content))
          (cut (> (length content) +max-mention-chars+)))
     (format nil "~%~%<file path=\"~a\">~%~a~:[~;~%[truncated: ~a is over ~d characters]~]~%</file>"
-            rel
+            (xml-protocol:xml-escape rel :attr t)
             (if cut (subseq content 0 +max-mention-chars+) content)
             cut rel +max-mention-chars+)))
 
