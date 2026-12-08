@@ -337,9 +337,12 @@
 ;;;     :approve-ask      (:approve-plan-document :mode :default)
 ;;;     :approve-preview  (:approve-plan-document :mode :preview)
 ;;;     :edit             (:edit-plan-document): $VISUAL, else $EDITOR, else
-;;;                       "vi" on plan.md through process-protocol with the
-;;;                       terminal suspended; afterwards SYNC-PLAN-DOCUMENT-
-;;;                       EDITS and the dialog again (r<N+1> when edited)
+;;;                       "vi" on plan.md through process-protocol; afterwards
+;;;                       SYNC-PLAN-DOCUMENT-EDITS and the dialog again
+;;;                       (r<N+1> when edited). #63: a terminal editor
+;;;                       (TERMINAL-EDITOR-P) is not started, since the
+;;;                       terminal cannot be handed over yet: edits made
+;;;                       meanwhile are synced, else a notice names the file
 ;;;     :revise           notice "plan <id8> r<N>: send your feedback to
 ;;;                       revise it, /approve to run it"; the next message is
 ;;;                       a plan turn (feedback)

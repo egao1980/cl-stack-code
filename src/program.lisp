@@ -2366,12 +2366,49 @@ exploration area, switch to M and run the execution turn."
                (and (stringp v) (plusp (length v)) v))))
       (or (var "VISUAL") (var "EDITOR") "vi"))))
 
+(defparameter +terminal-editors+
+  '("vi" "vim" "nvim" "view" "ex" "ed" "nano" "pico" "micro" "hx" "helix" "kak"
+    "joe" "jed" "ne" "mg" "mcedit")
+  "#63: editors that always need the terminal.")
+
+(defun terminal-editor-p (command)
+  "True when COMMAND (an $EDITOR value) runs in the terminal: one of
++TERMINAL-EDITORS+, or emacs / emacsclient with -nw, -t or --tty."
+  (let* ((words (remove "" (uiop:split-string command :separator '(#\Space #\Tab))
+                        :test #'string=))
+         (program (and words (pathname-name (uiop:parse-native-namestring (first words)))))
+         (options (rest words)))
+    (and program
+         (or (member program +terminal-editors+ :test #'string=)
+             (and (member program '("emacs" "emacsclient") :test #'string=)
+                  (intersection options '("-nw" "-t" "--tty" "--no-window-system")
+                                :test #'string=))))))
+
 (defun %edit-plan-doc-effect (program)
   "(:edit-plan-document): the editor on plan.md (process-protocol), then
-SYNC-PLAN-DOCUMENT-EDITS and the dialog again. (The terminal is not handed
-over yet: tui-protocol has no suspend and process-protocol no inherited
-stdio; a follow-up.)"
-  (let ((doc (%cp-plan-doc program)))
+SYNC-PLAN-DOCUMENT-EDITS and the dialog again. #63: the terminal is not
+handed over yet (tui-protocol has no suspend, process-protocol no inherited
+stdio), so a terminal editor is not started: edits made to plan.md
+meanwhile (in another window) are synced, else a notice names the file; then
+the dialog again."
+  (let ((doc (%cp-plan-doc program))
+        (editor (%program-editor program)))
+    (when (terminal-editor-p editor)
+      (handler-case
+          (cond ((sync-plan-document-edits doc)
+                 (setf (%cp-turn-doc-record program) (plan-document-record doc))
+                 (%send program (%plan-doc-proposed-message doc)))
+                (t
+                 (%send program
+                        (list :notice
+                              (format nil "~a needs the terminal, which cl-stack-code cannot hand over yet. ~
+Edit ~a in another window, then choose Edit again; or set VISUAL to an editor that opens its own window and waits (code --wait)."
+                                      editor (uiop:native-namestring (plan-document-path doc)))))
+                 (%send program '(:plan-doc-show))))
+        (error (e)
+          (%send program (list :error (%message-text e)))
+          (%send program '(:plan-doc-show))))
+      (return-from %edit-plan-doc-effect nil))
     (handler-case
         (progn
           (pp:run (append (uiop:split-string (%program-editor program) :separator '(#\Space))

@@ -143,6 +143,7 @@
    #:approval-message
    #:transcript-lines
    #:display-text
+   #:terminal-editor-p
    #:status-line-text
 
    ;; H3b: the interactive core
