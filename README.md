@@ -10,6 +10,11 @@ Version **0.15.0** (the built binary does TLS: cl-stack-ssl 3.5.9.4; macOS: clea
 cl-stack-code -p "fix the failing test" --output-format stream-json --permission-mode acceptEdits
 ```
 
+0.20.0:
+- SDK: `client-control-unit` takes `:callback (lambda (result error))`; the action then runs on a worker and the result comes back on the loop thread. Inside a callback (the loop thread) `:callback` is required, so a stop never stalls other sessions' events (#17).
+- TUI: tabs and other control characters in tool output no longer leave stale characters at the right edge (`display-text`, #56). The `@` file list is read off the UI thread, so a big working directory no longer delays the first frame (#51).
+- Plan dialog: a terminal `$EDITOR` (vim, nano, `emacs -nw`, …) is not started, since the TUI cannot hand over the terminal yet. Edit `plan.md` in another window and choose Edit again, or set `VISUAL` to a GUI editor that waits (`code --wait`) (#63).
+
 - `-p` with a prompt (or stdin); `--output-format text | json | stream-json`; `--model provider:model` (`anthropic`, `openai`, and in-process `llama-cpp` / `vllm-cpp`, below; the default, a bare `anthropic`, is the provider's default model: `claude-opus-5-5` since 0.18.3, or `ANTHROPIC_MODEL`); `--max-turns`; `--cwd`; `--allowed-tools` / `--disallowed-tools` rules such as `bash(git *)` and `edit(src/*)`; `--permission-mode default | acceptEdits | bypassPermissions | plan | preview`; `--append-system-prompt`; `--model-param KEY=VALUE` (repeatable) and the `modelParams` settings object for sampling parameters (`temperature`, `top_p`, `top_k`, `min_p`, `chat_template_kwargs`, …) sent on every model call.
 - Settings: `~/.config/cl-stack-code/settings.json`, `.cl-stack-code/settings.json`, `.cl-stack-code/settings.local.json`, then the flags. Deny beats ask beats allow across all of them.
 - Instructions: a user-level `AGENTS.md`, then `AGENTS.md` (or `CLAUDE.md`) from the git root down to the working directory; files below it are picked up as tools reach them.
