@@ -10,6 +10,10 @@ Version **0.15.0** (the built binary does TLS: cl-stack-ssl 3.5.9.4; macOS: clea
 cl-stack-code -p "fix the failing test" --output-format stream-json --permission-mode acceptEdits
 ```
 
+0.20.1:
+- Stack calls in place of private copies (#24): RFC 3339 times from datetime-protocol, the unit owner filter uses ai-agent-protocol's linear `glob-match-p` (the old matcher was exponential on `a*a*a*…b`), plan files' execute bits through `cl-stack-pathlib:fs-chmod` (no `chmod` process), and `<instructions path>` / `<file path>` attributes are escaped with `xml-protocol:xml-escape`.
+- lisp-mcp 0.9.0: the lisp tools are made with `:tools :all`, so an image offers its tools again (lisp-mcp#21 made `()` mean none).
+
 0.20.0:
 - SDK: `client-control-unit` takes `:callback (lambda (result error))`; the action then runs on a worker and the result comes back on the loop thread. Inside a callback (the loop thread) `:callback` is required, so a stop never stalls other sessions' events (#17).
 - TUI: tabs and other control characters in tool output no longer leave stale characters at the right edge (`display-text`, #56). The `@` file list is read off the UI thread, so a big working directory no longer delays the first frame (#51).

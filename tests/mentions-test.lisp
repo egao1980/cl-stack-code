@@ -87,3 +87,7 @@
                          (subseq big 0 32000))
                  (expand-mentions "@big.txt" project)))
       (ok (= 32000 +max-mention-chars+)))))
+
+(deftest attachment-path-is-escaped
+  (ok (search "<file path=\"a&quot;&lt;b.txt\">"
+              (cl-stack-code::%attachment "a\"<b.txt" "x"))))

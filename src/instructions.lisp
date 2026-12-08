@@ -89,7 +89,8 @@ left out; a file named twice appears once, at its first place."
                            (subseq text 0 +max-instruction-chars+)
                            native +max-instruction-chars+)
                    text)))
-    (format nil "<instructions path=\"~a\">~%~a~%</instructions>" native body)))
+    (format nil "<instructions path=\"~a\">~%~a~%</instructions>"
+            (xml-protocol:xml-escape native :attr t) body)))
 
 (defun %platform-name ()
   #+darwin "darwin"

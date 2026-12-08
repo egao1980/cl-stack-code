@@ -306,11 +306,11 @@ Lisp), \"cannot start the <backend> session: <cause>\"."
     (declare (ignore backend))
     (let ((root (uiop:ensure-directory-pathname cwd))
           (mode (if observe :observe :full)))
-      (flet ((make (&optional tools)
+      (flet ((make (&optional (tools :all))
                (lt:make-lisp-tools :root root :groups nil :tools tools :mode mode
                                    :needs-approval t :image-events t
                                    :on-image-event on-image-event)))
-        ;; A source made without :TOOLS offers the catalog (filtered by MODE),
+        ;; A source made with :TOOLS :ALL (lisp-mcp 0.9.0, #21) offers the catalog (filtered by MODE),
         ;; so its names are valid :TOOLS for the real one. It has no
         ;; connection yet: closing it is cheap.
         (let* ((source (make))
@@ -321,7 +321,7 @@ Lisp), \"cannot start the <backend> session: <cause>\"."
               (let ((keep (remove-if (lambda (name) (member name hidden :test #'string=))
                                      names)))
                 (lt:close-lisp-tools source)
-                ;; :TOOLS NIL would mean "every tool".
+                ;; :TOOLS NIL offers no tool: say why instead.
                 (when (null keep)
                   (%lisp-image-failure image nil "every lisp tool is hidden by a deny rule"))
                 (make keep))))))))

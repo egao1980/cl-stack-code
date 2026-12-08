@@ -467,8 +467,10 @@ not positive."
   "The universal time of 1970-01-01T00:00:00Z.")
 
 (defun %rfc3339 (universal-time &optional ms)
-  (multiple-value-bind (s mi h d mo y) (decode-universal-time universal-time 0)
-    (format nil "~4,'0d-~2,'0d-~2,'0dT~2,'0d:~2,'0d:~2,'0d~@[.~3,'0d~]Z" y mo d h mi s ms)))
+  "UNIVERSAL-TIME (+ MS milliseconds, printed as 3 digits when given) in RFC 3339, UTC."
+  (dt:print-rfc3339 (dt:make-instant (- universal-time +unix-epoch-universal-time+)
+                                     (* (or ms 0) 1000000))
+                    :fraction-digits (and ms 3)))
 
 (defun %rfc3339-ms (unix-ms)
   (multiple-value-bind (secs ms) (floor unix-ms 1000)
@@ -523,18 +525,6 @@ universal time uptime is measured to."
      "cpu_time_s" (%json-null (getf stats :cpu-time))
      "rss_bytes" (%json-null (getf stats :rss)))))
 
-(defun %glob-match-p (pattern string)
-  "T when PATTERN (* = any run of characters) matches all of STRING."
-  (labels ((match (p s)
-             (cond ((= p (length pattern)) (= s (length string)))
-                   ((char= #\* (char pattern p))
-                    (loop for i from s to (length string)
-                            thereis (match (1+ p) i)))
-                   ((and (< s (length string)) (char= (char pattern p) (char string s)))
-                    (match (1+ p) (1+ s)))
-                   (t nil))))
-    (match 0 0)))
-
 (defun %state-filter (state)
   "→ a predicate on units for STATE (see UNIT-OBJECTS), or NIL for none; an
 unknown STATE → CODE-USAGE-ERROR."
@@ -563,7 +553,7 @@ NIL."
           when (and u
                     (or (null kind-name) (string= kind-name (%lower (sup:unit-kind u))))
                     (or (null state-p) (funcall state-p u))
-                    (or (null owner) (%glob-match-p owner (%owner-text u))))
+                    (or (null owner) (agent:glob-match-p owner (%owner-text u))))
             collect (unit-object u :stats (and stats (gethash (sup:unit-id u) stats))
                                    :cpu-percent (and cpu (gethash (sup:unit-id u) cpu))
                                    :depth (getf row :depth)
