@@ -34,7 +34,9 @@
 ;;; invocations), :max-steps → :max-steps ("reached max turns (N)"),
 ;;; :canceled → :canceled, an error → :failed (its message), anything else →
 ;;; :stop. The @-completion list (PROJECT-FILES of the working directory) is
-;;; read at start and after every turn end.
+;;; read at start and after every turn end, on a thread of its own (#51): the
+;;; first frame never waits for it, and completion offers no files until the
+;;; first listing arrives.
 ;;;
 ;;; Keys
 ;;;   approvals waiting   the dialog has the keys: Up/Down, 1-4, Enter; a
@@ -328,6 +330,9 @@
    (width :initform 80 :accessor %cp-width :documentation "The last frame's width.")
    ;; UI thread only.
    (files :initform '() :accessor %cp-files :documentation "The @-completion list.")
+   ;; #51: the listing runs on its own thread; NIL, :RUNNING or :AGAIN.
+   (files-listing :initform nil :accessor %cp-files-listing)
+   (files-lock :initform (bt:make-lock "cl-stack-code @-files") :reader %cp-files-lock)
    (viewport :initarg :viewport :reader %cp-viewport)
    (spinner :initarg :spinner :reader %cp-spinner)
    (status :initarg :status :reader %cp-status)
@@ -671,11 +676,27 @@ in it becomes an :error message."
           :key #'agent:agent-invocation-status :test-not #'eq))
 
 (defun %refresh-files (program)
-  "Read the @-completion list again (loop thread) and send it to the UI."
-  (let ((files (handler-case (project-files (%cp-cwd program))
-                 (error () nil))))
-    (when files
-      (%send program (list :%cp-files files)))))
+  "Read the @-completion list again and send it to the UI (:%CP-FILES). #51:
+on a thread of its own, so a big directory holds neither the first frame nor
+the agent's loop; a refresh asked while one runs runs once more after it."
+  (bt:with-lock-held ((%cp-files-lock program))
+    (when (%cp-files-listing program)
+      (setf (%cp-files-listing program) :again)
+      (return-from %refresh-files nil))
+    (setf (%cp-files-listing program) :running))
+  (bt:make-thread
+   (lambda ()
+     (loop
+       (let ((files (handler-case (project-files (%cp-cwd program))
+                      (error () nil))))
+         (when files
+           (%send program (list :%cp-files files))))
+       (bt:with-lock-held ((%cp-files-lock program))
+         (if (eq :again (%cp-files-listing program))
+             (setf (%cp-files-listing program) :running)
+             (progn (setf (%cp-files-listing program) nil)
+                    (return))))))
+   :name "cl-stack-code @-files"))
 
 (defun %end-steering (program run)
   "A terminal turn end: steering not taken stays with the core (it becomes a
@@ -1575,9 +1596,9 @@ goes back to the input)."
           (t (apply #'tui:batch commands)))))
 
 (defmethod tui:tui-init ((program code-program))
-  (setf (%cp-tui program) tui:*tui*
-        (%cp-files program) (handler-case (project-files (%cp-cwd program))
-                           (error () '())))
+  (setf (%cp-tui program) tui:*tui*)
+  ;; #51: listed off the UI thread; completion has no files until it arrives.
+  (%refresh-files program)
   (setf (%cp-thread program)
         (bt:make-thread (lambda () (%agent-thread-main program))
                         :name "cl-stack-code agent"))

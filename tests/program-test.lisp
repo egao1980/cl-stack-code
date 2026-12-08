@@ -504,3 +504,23 @@ beta
                          (parse-arguments (list "--cwd" (native (merge-pathnames "missing/" project))))
                          :user-config-dir config :getenv (env-lookup)))
                'code-usage-error))))
+
+(deftest program-first-frame-does-not-wait-for-the-file-list
+  ;; #51: a slow listing (a big cwd) runs off the UI thread.
+  (with-project (project config) '(("slow.txt" "s"))
+    (let ((original (fdefinition 'project-files))
+          (gate (list nil)))
+      (setf (fdefinition 'project-files)
+            (lambda (root &rest keys)
+              (loop until (car gate) do (sleep 0.05))
+              (apply original root keys)))
+      (unwind-protect
+           (with-code-tui (tui program backend :steps '("ok")) (project config)
+             (ok (wait-screen tui "Message, @file" :timeout 10) "the first frame, listing still running")
+             (ok (null (cl-stack-code::%cp-files program)) "no files yet")
+             (setf (car gate) t)
+             (ok (wait-for* tui (lambda () (cl-stack-code::%cp-files program))) "the list arrives")
+             (h:tui-type tui "@slo")
+             (ok (wait-screen tui "> @slow.txt") "completion once the list arrives"))
+        (setf (car gate) t)
+        (setf (fdefinition 'project-files) original)))))
