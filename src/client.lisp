@@ -49,7 +49,8 @@
 ;;;   (inside a callback) it runs at once. So a callback may answer an
 ;;;   approval, steer or interrupt. CLIENT-WAIT and CLIENT-QUERY block, so
 ;;;   they refuse the loop thread (CODE-USAGE-ERROR "CLIENT-WAIT cannot run
-;;;   on the client's loop thread").
+;;;   on the client's loop thread"). CLIENT-CONTROL-UNIT blocks too; on the
+;;;   loop thread it needs :CALLBACK (#17).
 ;;;
 ;;; Sessions
 ;;;   A CODE-SESSION is one open conversation: an H3c session store plus its
@@ -2376,7 +2377,7 @@ working directory's system prompt from it."
 ;;;     "gaps" [UNIT-GAP-OBJECTs]}. A bad argument (K or CONTEXT out of range, an
 ;;;     unknown kind or stream, a bad time, a blank QUERY without KINDS) →
 ;;;     CODE-USAGE-ERROR.
-;;;   CLIENT-CONTROL-UNIT session unit action &key INPUT CONFIRMED →
+;;;   CLIENT-CONTROL-UNIT session unit action &key INPUT CONFIRMED CALLBACK →
 ;;;     {"result": text, "unit": UNIT-OBJECT}: UNIT-ACTION-PERMISSION with the
 ;;;     session's agent, unit tools and mode; :deny → UNIT-CONTROL-DENIED
 ;;;     (rule as FORMAT-PERMISSION-RULE); :ask and not CONFIRMED →
@@ -2384,7 +2385,14 @@ working directory's system prompt from it."
 ;;;     TOOLS:CALL-UNIT-TOOL "unit_control" (UNIT-CONTROL-ARGUMENTS) off the
 ;;;     loop thread; a TOOLS:UNIT-NOT-FOUND → UNIT-NOT-FOUND; another
 ;;;     TOOL-FAILURE → UNIT-CONTROL-FAILED with its message. An action not in
-;;;     +UNIT-RPC-ACTIONS+ → CODE-USAGE-ERROR.
+;;;     +UNIT-RPC-ACTIONS+ → CODE-USAGE-ERROR. The action blocks (a stop waits
+;;;     for the unit), so it runs on the caller's thread. #17: with CALLBACK
+;;;     (lambda (result error)) the checks above still signal at once, then
+;;;     the action runs on a worker thread and CALLBACK gets the result object
+;;;     (ERROR NIL) or the condition (RESULT NIL) on the loop thread; → T. On
+;;;     the loop thread (inside a callback) CALLBACK is required, else
+;;;     CODE-USAGE-ERROR "CLIENT-CONTROL-UNIT cannot run on the client's loop
+;;;     thread without :CALLBACK".
 
 (defun code-session-supervisor (session)
   "H8d: SESSION's supervisor."
@@ -2607,10 +2615,26 @@ the product's (UNIT-NOT-FOUND, UNIT-CONTROL-FAILED)."
     (agent:agent-unknown-tool (c)
       (error 'unit-control-failed :unit unit :action action :message (%message-text c)))))
 
-(defun client-control-unit (session unit action &key input confirmed)
+(defun %unit-control-result (sup ut unit action arguments)
+  "Run the unit_control call (it blocks: stop and restart wait for the unit).
+→ {\"result\", \"unit\"}."
+  (let* ((text (%call-unit-control ut unit action arguments))
+         (u (sup:find-unit sup unit)))
+    (%json-object "result" text
+                  "unit" (if u (unit-object u :depth (%unit-depth u)) :null))))
+
+(defun client-control-unit (session unit action &key input confirmed callback)
   (unless (stringp unit)
     (%usage-fail "unit must be a string: not ~s" unit))
-  (let ((arguments (unit-control-arguments action unit :input input)))
+  (check-type callback (or null function))
+  (let ((client (code-session-client session))
+        (arguments (unit-control-arguments action unit :input input)))
+    ;; #17: the action blocks (a stop waits out the unit's grace). On the
+    ;; loop thread it would stall every session's events, so there the
+    ;; caller must take the result through CALLBACK.
+    (when (and (null callback) (%loop-thread-p client))
+      (error 'code-usage-error
+             :message "CLIENT-CONTROL-UNIT cannot run on the client's loop thread without :CALLBACK"))
     (multiple-value-bind (sup ut st agent mode) (%session-units session)
       (declare (ignore st))
       (multiple-value-bind (effect rule resources)
@@ -2621,9 +2645,21 @@ the product's (UNIT-NOT-FOUND, UNIT-CONTROL-FAILED)."
                   (error 'unit-control-needs-confirmation :unit unit :action action
                                                           :resource (first resources))))
           (:allow nil)))
-      ;; The action runs on the caller's thread (stop and restart block);
-      ;; called inside a loop-thread callback it runs there.
-      (let* ((text (%call-unit-control ut unit action arguments))
-             (u (sup:find-unit sup unit)))
-        (%json-object "result" text
-                      "unit" (if u (unit-object u :depth (%unit-depth u)) :null))))))
+      (if (null callback)
+          (%unit-control-result sup ut unit action arguments)
+          (let ((eb (%client-event-backend client))
+                (el (%client-event-loop client)))
+            (bt:make-thread
+             (lambda ()
+               (let ((outcome (handler-case
+                                  (list (%unit-control-result sup ut unit action arguments) nil)
+                                (error (e) (list nil e)))))
+                 ;; Delivered on the loop thread; dropped once the client is closed.
+                 (unless (client-closed-p client)
+                   (handler-case
+                       (event:wake-call eb el (lambda ()
+                                                (handler-case (apply callback outcome)
+                                                  (error () nil))))
+                     (error () nil)))))
+             :name "cl-stack-code unit control")
+            t)))))

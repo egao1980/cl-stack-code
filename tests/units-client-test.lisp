@@ -264,3 +264,69 @@ permission denial)."
         (ok (eq expected agent) "the agent's unit_control")
         (ok (eq expected caller) "the caller's control")
         (ok (eq agent caller) "one permission layer")))))
+
+;;; #17: a stop with a long grace, asked from a loop-thread callback, runs off
+;;; the loop thread; events and other calls keep flowing meanwhile.
+
+(defun start-slow-stopper (sup seconds)
+  "A :subagent thread that ends SECONDS after a stop request (within the
+supervisor's default grace, so the stop waits for it)."
+  (sup:start-unit sup :subagent
+                  :function (lambda (u)
+                              (declare (ignore u))
+                              (loop until (sup:unit-stop-requested-p sup:*current-unit*)
+                                    do (sleep 0.02))
+                              (sleep seconds)
+                              :done)))
+
+(defun elapsed-since (start)
+  (/ (- (get-internal-real-time) start) internal-time-units-per-second))
+
+(deftest units-client-control-from-loop-thread
+  (with-project (project config) '()
+    (with-units-session (client s sup backend events) (project config)
+      (let* ((slow (start-slow-stopper sup 4))
+             (id (sup:unit-id slow))
+             (box nil)
+             (lock (bt:make-lock))
+             (callback (lambda (result error)
+                         (bt:with-lock-held (lock)
+                           (setf box (list result error (cl-stack-code::%loop-thread-p client)))))))
+        (ok (typep (cl-stack-code::%call client
+                                         (lambda ()
+                                           (handler-case (client-control-unit s id "stop" :confirmed t)
+                                             (error (e) e))))
+                   'code-usage-error)
+            "the loop thread without :callback is refused")
+        (ok (eq :running (sup:unit-state slow)) "nothing done")
+        (client-subscribe-units s)
+        (let ((start (get-internal-real-time)))
+          (ok (eq t (cl-stack-code::%call client
+                                          (lambda ()
+                                            (client-control-unit s id "stop" :confirmed t
+                                                                             :callback callback))))
+              "returns T at once")
+          (ok (< (elapsed-since start) 1) "the loop thread is not held by the stop")
+          (ok (wait-until (lambda () (sup:unit-stop-requested-p slow)) :timeout 5) "the stop started")
+          (let ((t0 (get-internal-real-time)))
+            (client-units s)
+            (ok (< (elapsed-since t0) 1) "another call runs during the stop"))
+          (client-control-unit s "shell-job-2" "stop" :confirmed t)
+          (ok (wait-until (lambda ()
+                            (find-if (lambda (e) (and (equal "shell-job-2" (event-value e "unit_id"))
+                                                      (equal "killed" (event-value e "to"))))
+                                     (unit-events events)))
+                          :timeout 2)
+              "events of another unit are delivered during the stop")
+          (ok (null (bt:with-lock-held (lock) box)) "the slow stop is still running")
+          (ok (wait-until (lambda () (bt:with-lock-held (lock) box)) :timeout 20) "the callback ran")
+          (destructuring-bind (result error on-loop) (bt:with-lock-held (lock) box)
+            (ok (null error))
+            (ok (equal (format nil "Stopped ~a: killed" id) (jget result "result")))
+            (ok on-loop "on the loop thread")))
+        (let ((got nil))
+          (client-control-unit s "shell-job-9" "stop" :confirmed t
+                                                     :callback (lambda (r e) (setf got (list r e))))
+          (ok (wait-until (lambda () got) :timeout 10))
+          (ok (and (null (first got)) (typep (second got) 'unit-not-found))
+              "a missing unit with :callback: the condition goes to the callback"))))))

@@ -112,12 +112,24 @@ that compiles the systems has the room its parent was given (#18)."
   #+sbcl (format nil "~dMB" (floor (sb-ext:dynamic-space-size) (* 1024 1024)))
   #-sbcl (error "the child images are started with SBCL only"))
 
+(defun %output-translations-form ()
+  "A form giving a child this image's fasl root, or NIL when this image kept
+ASDF's default. cl-repo's test image compiles into its own root
+(~/.cache/common-lisp/cl-repo/<impl>/); a child on the default root found no
+fasls and compiled every system again: 90 s on Linux CI, past the pty test's
+300 s on the shared macOS runner (#83)."
+  (let ((parameter asdf::*output-translations-parameter*))
+    (when parameter
+      (with-standard-io-syntax
+        (let ((*print-readably* nil))
+          (format nil "(asdf:initialize-output-translations '~s)" parameter))))))
+
 (defun %child-asdf-forms (config)
   "The --eval forms that give a child SBCL this image's ASDF and systems: load
 ASDF, then load a setup file written beside CONFIG (a test project's config
 directory) with a source registry of the loaded systems' directories (for
-anything not loaded here) and the exact .asd files of the loaded ones, which
-come first. A file, not --eval: the forms run to tens of kilobytes, past the
+anything not loaded here), the exact .asd files of the loaded ones, which
+come first, and this image's fasl root (%OUTPUT-TRANSLATIONS-FORM). A file, not --eval: the forms run to tens of kilobytes, past the
 Windows command-line limit (32767 characters)."
   (let ((file (uiop:merge-pathnames*
                "child-asdf.lisp"
@@ -128,7 +140,9 @@ Windows command-line limit (32767 characters)."
       (write-line (format nil "(uiop:symbol-call :asdf :initialize-source-registry '~s)"
                           (%registry-form))
                   s)
-      (write-line (%pin-loaded-systems-form) s))
+      (write-line (%pin-loaded-systems-form) s)
+      (let ((translations (%output-translations-form)))
+        (when translations (write-line translations s))))
     (list (%asdf-load-form)
           (format nil "(load (uiop:parse-native-namestring ~s) :external-format :utf-8)"
                   (uiop:native-namestring file)))))
@@ -205,9 +219,42 @@ Windows command-line limit (32767 characters)."
 
 (defun pty-type (pty string)
   "Write STRING to the child's terminal. A child that already exited drops
-the write, so the test reports its assertions."
-  (handler-bind ((pp:pty-io-error #'continue))
-    (pp:pty-write pty (octets string))))
+the write, so the test reports its assertions (#83: no write to a pty whose
+child is gone)."
+  (when (pp:pty-alive-p pty)
+    (handler-bind ((pp:pty-io-error #'continue))
+      (pp:pty-write pty (octets string)))))
+
+(defparameter +pty-test-budget+ 600
+  "Seconds the pty smoke test may take in all; its waits add up to 540.")
+
+(defun call-with-pty-watchdog (pty fn)
+  "FN with a watchdog: past +PTY-TEST-BUDGET+ it prints this thread's
+backtrace and kills the child, so a stuck call fails the test instead of
+holding a CI runner (#83)."
+  (let* ((thread (bt:current-thread))
+         (done nil)
+         (watchdog
+           (bt:make-thread
+            (lambda ()
+              (loop with deadline = (+ (get-internal-real-time)
+                                       (* +pty-test-budget+ internal-time-units-per-second))
+                    until (or done (> (get-internal-real-time) deadline))
+                    do (sleep 0.5))
+              (unless done
+                (format *error-output* "~&;; pty test over ~d s: backtrace, then the child is killed~%"
+                        +pty-test-budget+)
+                #+sbcl
+                (ignore-errors
+                 (sb-thread:interrupt-thread
+                  thread (lambda () (sb-debug:print-backtrace :stream *error-output* :count 40))))
+                (sleep 1)
+                (ignore-errors (pp:pty-signal pty :kill))))
+            :name "pty test watchdog")))
+    #-sbcl (declare (ignore thread))
+    (unwind-protect (funcall fn)
+      (setf done t)
+      (ignore-errors (bt:join-thread watchdog)))))
 
 (deftest pty-interactive-smoke
   (when (windows-p) (skip "the pty smoke test runs on Unix"))
@@ -220,7 +267,9 @@ the write, so the test reports its assertions."
              (pty (pp:spawn-pty (pty-child-argv report project config) :cols 100 :rows 30))
              (term (tp:make-terminal :cols 100 :rows 30 :backend (emulator))))
         (unwind-protect
-            (progn
+            (call-with-pty-watchdog
+             pty
+             (lambda ()
               (ok (pty-wait pty term "Message, @file" 300)
                   (format nil "the first frame (the child may compile):~%~a" (pty-screen-text term)))
               (ok (search " mock · default · " (pty-screen-text term)) "the status line")
@@ -240,7 +289,7 @@ the write, so the test reports its assertions."
                 (ok (eql 0 (second exit)) (format nil "run-cli returned 0: ~s" exit))
                 (ok (eql 1 (third exit)) "one request")
                 (ok (and before (plusp (length before)) (equal before (fourth exit)))
-                    (format nil "the terminal is restored: ~s vs ~s" before (fourth exit)))))
+                    (format nil "the terminal is restored: ~s vs ~s" before (fourth exit))))))
           (ignore-errors (pp:pty-close pty))
           (ignore-errors (tp:terminal-close term))
           (uiop:delete-file-if-exists report))))))

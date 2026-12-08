@@ -142,6 +142,8 @@
    #:tool-call-texts
    #:approval-message
    #:transcript-lines
+   #:display-text
+   #:terminal-editor-p
    #:status-line-text
 
    ;; H3b: the interactive core
@@ -693,5 +695,5 @@
 
 (in-package #:cl-stack-code)
 
-(defparameter +version+ "0.19.0"
+(defparameter +version+ "0.20.0"
   "The product version, as in the .asd.")

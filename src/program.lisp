@@ -34,7 +34,9 @@
 ;;; invocations), :max-steps → :max-steps ("reached max turns (N)"),
 ;;; :canceled → :canceled, an error → :failed (its message), anything else →
 ;;; :stop. The @-completion list (PROJECT-FILES of the working directory) is
-;;; read at start and after every turn end.
+;;; read at start and after every turn end, on a thread of its own (#51): the
+;;; first frame waits for it at most +FILES-FIRST-WAIT+ (1 s), and completion
+;;; offers no files until the first listing arrives.
 ;;;
 ;;; Keys
 ;;;   approvals waiting   the dialog has the keys: Up/Down, 1-4, Enter; a
@@ -328,6 +330,11 @@
    (width :initform 80 :accessor %cp-width :documentation "The last frame's width.")
    ;; UI thread only.
    (files :initform '() :accessor %cp-files :documentation "The @-completion list.")
+   ;; #51: the listing runs on its own thread; NIL, :RUNNING or :AGAIN.
+   (files-listing :initform nil :accessor %cp-files-listing)
+   (files-lock :initform (bt:make-lock "cl-stack-code @-files") :reader %cp-files-lock)
+   ;; The last list read, under FILES-LOCK (TUI-INIT takes it at once).
+   (files-read :initform nil :accessor %cp-files-read)
    (viewport :initarg :viewport :reader %cp-viewport)
    (spinner :initarg :spinner :reader %cp-spinner)
    (status :initarg :status :reader %cp-status)
@@ -670,12 +677,33 @@ in it becomes an :error message."
   (remove :proposed (agent:agent-run-invocations run)
           :key #'agent:agent-invocation-status :test-not #'eq))
 
+(defparameter +files-first-wait+ 1
+  "#51: seconds the first frame waits for the @-completion list.")
+
 (defun %refresh-files (program)
-  "Read the @-completion list again (loop thread) and send it to the UI."
-  (let ((files (handler-case (project-files (%cp-cwd program))
-                 (error () nil))))
-    (when files
-      (%send program (list :%cp-files files)))))
+  "Read the @-completion list again and send it to the UI (:%CP-FILES). #51:
+on a thread of its own, so a big directory holds neither the first frame nor
+the agent's loop; a refresh asked while one runs runs once more after it."
+  (bt:with-lock-held ((%cp-files-lock program))
+    (when (%cp-files-listing program)
+      (setf (%cp-files-listing program) :again)
+      (return-from %refresh-files nil))
+    (setf (%cp-files-listing program) :running))
+  (bt:make-thread
+   (lambda ()
+     (loop
+       (let ((files (handler-case (project-files (%cp-cwd program))
+                      (error () nil))))
+         (when files
+           (bt:with-lock-held ((%cp-files-lock program))
+             (setf (%cp-files-read program) files))
+           (%send program (list :%cp-files files))))
+       (bt:with-lock-held ((%cp-files-lock program))
+         (if (eq :again (%cp-files-listing program))
+             (setf (%cp-files-listing program) :running)
+             (progn (setf (%cp-files-listing program) nil)
+                    (return))))))
+   :name "cl-stack-code @-files"))
 
 (defun %end-steering (program run)
   "A terminal turn end: steering not taken stays with the core (it becomes a
@@ -1575,9 +1603,18 @@ goes back to the input)."
           (t (apply #'tui:batch commands)))))
 
 (defmethod tui:tui-init ((program code-program))
-  (setf (%cp-tui program) tui:*tui*
-        (%cp-files program) (handler-case (project-files (%cp-cwd program))
-                           (error () '())))
+  (setf (%cp-tui program) tui:*tui*)
+  ;; #51: listed off the UI thread. The first frame waits for it at most
+  ;; +FILES-FIRST-WAIT+ seconds (a project lists in far less); after that,
+  ;; completion has no files until the list arrives.
+  (%refresh-files program)
+  (loop with deadline = (+ (get-internal-real-time)
+                           (* +files-first-wait+ internal-time-units-per-second))
+        while (and (bt:with-lock-held ((%cp-files-lock program)) (%cp-files-listing program))
+                   (< (get-internal-real-time) deadline))
+        do (sleep 0.01))
+  (setf (%cp-files program) (bt:with-lock-held ((%cp-files-lock program))
+                              (%cp-files-read program)))
   (setf (%cp-thread program)
         (bt:make-thread (lambda () (%agent-thread-main program))
                         :name "cl-stack-code agent"))
@@ -2345,12 +2382,49 @@ exploration area, switch to M and run the execution turn."
                (and (stringp v) (plusp (length v)) v))))
       (or (var "VISUAL") (var "EDITOR") "vi"))))
 
+(defparameter +terminal-editors+
+  '("vi" "vim" "nvim" "view" "ex" "ed" "nano" "pico" "micro" "hx" "helix" "kak"
+    "joe" "jed" "ne" "mg" "mcedit")
+  "#63: editors that always need the terminal.")
+
+(defun terminal-editor-p (command)
+  "True when COMMAND (an $EDITOR value) runs in the terminal: one of
++TERMINAL-EDITORS+, or emacs / emacsclient with -nw, -t or --tty."
+  (let* ((words (remove "" (uiop:split-string command :separator '(#\Space #\Tab))
+                        :test #'string=))
+         (program (and words (pathname-name (uiop:parse-native-namestring (first words)))))
+         (options (rest words)))
+    (and program
+         (or (member program +terminal-editors+ :test #'string=)
+             (and (member program '("emacs" "emacsclient") :test #'string=)
+                  (intersection options '("-nw" "-t" "--tty" "--no-window-system")
+                                :test #'string=))))))
+
 (defun %edit-plan-doc-effect (program)
   "(:edit-plan-document): the editor on plan.md (process-protocol), then
-SYNC-PLAN-DOCUMENT-EDITS and the dialog again. (The terminal is not handed
-over yet: tui-protocol has no suspend and process-protocol no inherited
-stdio; a follow-up.)"
-  (let ((doc (%cp-plan-doc program)))
+SYNC-PLAN-DOCUMENT-EDITS and the dialog again. #63: the terminal is not
+handed over yet (tui-protocol has no suspend, process-protocol no inherited
+stdio), so a terminal editor is not started: edits made to plan.md
+meanwhile (in another window) are synced, else a notice names the file; then
+the dialog again."
+  (let ((doc (%cp-plan-doc program))
+        (editor (%program-editor program)))
+    (when (terminal-editor-p editor)
+      (handler-case
+          (cond ((sync-plan-document-edits doc)
+                 (setf (%cp-turn-doc-record program) (plan-document-record doc))
+                 (%send program (%plan-doc-proposed-message doc)))
+                (t
+                 (%send program
+                        (list :notice
+                              (format nil "~a needs the terminal, which cl-stack-code cannot hand over yet. ~
+Edit ~a in another window, then choose Edit again; or set VISUAL to an editor that opens its own window and waits (code --wait)."
+                                      editor (uiop:native-namestring (plan-document-path doc)))))
+                 (%send program '(:plan-doc-show))))
+        (error (e)
+          (%send program (list :error (%message-text e)))
+          (%send program '(:plan-doc-show))))
+      (return-from %edit-plan-doc-effect nil))
     (handler-case
         (progn
           (pp:run (append (uiop:split-string (%program-editor program) :separator '(#\Space))

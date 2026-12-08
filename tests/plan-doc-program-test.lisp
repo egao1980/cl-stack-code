@@ -154,3 +154,29 @@
     (with-code-tui (tui program backend :cols 100 :rows 40) (project config)
       (ok (wait-screen tui "Message, @file, /help"))
       (ok (not (on-screen tui "now plans first")) "once"))))
+
+;;; #63: a terminal editor cannot get the terminal yet.
+
+(deftest-parametrize terminal-editors
+    ((command expected)
+     ("vim" t) ("/usr/bin/nvim" t) ("nano -w" t) ("emacs -nw" t) ("emacsclient -t" t)
+     ("emacs" nil) ("code --wait" nil) ("subl -w" nil) ("/tmp/fake-editor.sh" nil))
+  (ok (eq expected (and (terminal-editor-p command) t)) command))
+
+(deftest program-plan-doc-edit-terminal-editor
+  (with-project (project config) '()
+    (with-plan-doc-tui (tui program backend :steps (list (propose-step))
+                                            :getenv (env-lookup "EDITOR" "vim" "VISUAL" nil))
+        (project config)
+      (ok (propose-turn tui "add a greeting"))
+      (let* ((id8 (doc-id8 program))
+             (doc (only-plan-doc project config))
+             (path (plan-document-path doc)))
+        (h:tui-type tui "4")
+        (ok (wait-screen tui "needs the terminal") "a notice, no editor started")
+        (ok (wait-screen tui "Edit in $EDITOR") "the dialog again")
+        (with-open-file (s path :direction :output :if-exists :append :external-format :utf-8)
+          (format s "~%4. Edited in another window~%"))
+        (h:tui-type tui "4")
+        (ok (wait-screen tui (format nil "Plan ~a r2" id8)) "the edit made meanwhile is a new revision")
+        (ok (has "Edited in another window" (doc-md (only-plan-doc project config))))))))
