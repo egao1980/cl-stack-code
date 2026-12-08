@@ -35,8 +35,8 @@
 ;;; :canceled → :canceled, an error → :failed (its message), anything else →
 ;;; :stop. The @-completion list (PROJECT-FILES of the working directory) is
 ;;; read at start and after every turn end, on a thread of its own (#51): the
-;;; first frame never waits for it, and completion offers no files until the
-;;; first listing arrives.
+;;; first frame waits for it at most +FILES-FIRST-WAIT+ (1 s), and completion
+;;; offers no files until the first listing arrives.
 ;;;
 ;;; Keys
 ;;;   approvals waiting   the dialog has the keys: Up/Down, 1-4, Enter; a
@@ -333,6 +333,8 @@
    ;; #51: the listing runs on its own thread; NIL, :RUNNING or :AGAIN.
    (files-listing :initform nil :accessor %cp-files-listing)
    (files-lock :initform (bt:make-lock "cl-stack-code @-files") :reader %cp-files-lock)
+   ;; The last list read, under FILES-LOCK (TUI-INIT takes it at once).
+   (files-read :initform nil :accessor %cp-files-read)
    (viewport :initarg :viewport :reader %cp-viewport)
    (spinner :initarg :spinner :reader %cp-spinner)
    (status :initarg :status :reader %cp-status)
@@ -675,6 +677,9 @@ in it becomes an :error message."
   (remove :proposed (agent:agent-run-invocations run)
           :key #'agent:agent-invocation-status :test-not #'eq))
 
+(defparameter +files-first-wait+ 1
+  "#51: seconds the first frame waits for the @-completion list.")
+
 (defun %refresh-files (program)
   "Read the @-completion list again and send it to the UI (:%CP-FILES). #51:
 on a thread of its own, so a big directory holds neither the first frame nor
@@ -690,6 +695,8 @@ the agent's loop; a refresh asked while one runs runs once more after it."
        (let ((files (handler-case (project-files (%cp-cwd program))
                       (error () nil))))
          (when files
+           (bt:with-lock-held ((%cp-files-lock program))
+             (setf (%cp-files-read program) files))
            (%send program (list :%cp-files files))))
        (bt:with-lock-held ((%cp-files-lock program))
          (if (eq :again (%cp-files-listing program))
@@ -1597,8 +1604,17 @@ goes back to the input)."
 
 (defmethod tui:tui-init ((program code-program))
   (setf (%cp-tui program) tui:*tui*)
-  ;; #51: listed off the UI thread; completion has no files until it arrives.
+  ;; #51: listed off the UI thread. The first frame waits for it at most
+  ;; +FILES-FIRST-WAIT+ seconds (a project lists in far less); after that,
+  ;; completion has no files until the list arrives.
   (%refresh-files program)
+  (loop with deadline = (+ (get-internal-real-time)
+                           (* +files-first-wait+ internal-time-units-per-second))
+        while (and (bt:with-lock-held ((%cp-files-lock program)) (%cp-files-listing program))
+                   (< (get-internal-real-time) deadline))
+        do (sleep 0.01))
+  (setf (%cp-files program) (bt:with-lock-held ((%cp-files-lock program))
+                              (%cp-files-read program)))
   (setf (%cp-thread program)
         (bt:make-thread (lambda () (%agent-thread-main program))
                         :name "cl-stack-code agent"))
