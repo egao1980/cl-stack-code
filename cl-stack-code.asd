@@ -34,6 +34,8 @@
                ;; H3e-1: @import tokens (text inlines only)
                (:version "markdown-protocol" "0.1.0")
                (:version "tui-backend-tty" "0.1.1")
+               ;; #56: display widths of transcript text (tabs expanded)
+               (:version "terminal-protocol" "0.2.0")
                "bordeaux-threads"
                ;; H3f: summaries for compaction
                (:version "conversation-protocol" "0.4.0")
