@@ -1,7 +1,7 @@
 (defsystem "cl-stack-code"
   :version "0.20.1"
   :description "Coding agent CLI on cl-stack: a supervisor per session (shell jobs, servers and subagents as units with capped rotated logs; a TUI process panel (/ps, Ctrl-P) to follow, search, stop, restart and feed them, the same model over --rpc units/* methods, both behind the agent's unit_control permission rules), an SDK and a JSON-RPC 2.0 server over stdio (--rpc) on one core: sessions, turns with streamed events, approvals answered by the caller, steering, interrupts, plans, checkpoints and rewinds, the same event shapes as stream-JSON; a live Lisp image for the agent (lisp-mcp/agent tools, debugger entries in other threads delivered to the agent's inbox, restarts gated by permission rules) or a Python, Node.js, shell or PowerShell session (its code asks first and follows the rules on the shell), checkpoints (every turn that changes files records a composite revision of the conversation and the files: a pathlib snapshot, a git commit on a private ref, or a jj working-copy commit) and per-part rewinds (conversation, files or both, drift-checked), plan mode (edits and shell commands in a copy of the project, the shell confined to it by a kernel sandbox: Seatbelt on macOS, Landlock on Linux, network off; asking before each command where there is none; a projected diff, approve / reject / continue, drift detection and rebase; git worktrees or folder copies), an interactive terminal mode (streamed markdown transcript, @ mentions, approval dialogs, queued follow-ups and steering), sessions kept as a revision-protocol store per conversation (--continue, --resume, /tree, /fork, /rewind, /clone, /export) and headless -p runs with text, JSON or stream-JSON output, layered settings, AGENTS.md discovery and permission rules over ai-agent-protocol and agent-tools"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on (;; 0.16.1: a tool output can end the run (propose_plan, ai-agent-protocol#51);
                ;; 0.17.0 (H3e-2b): deferred tool loading (ai-agent-protocol#44)
@@ -339,7 +339,7 @@
 ;;; binary never touch them.
 (defsystem "cl-stack-code/llama-cpp"
   :description "cl-stack-code's llama-cpp provider: a GGUF in-process over llm-backend-llama-cpp (--model llama-cpp:/path/model.gguf)"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("cl-stack-code"
                ;; 0.4.0: max tokens, wire-name extras, per-tool grammar,
@@ -361,7 +361,7 @@
 
 (defsystem "cl-stack-code/vllm-cpp"
   :description "cl-stack-code's vllm-cpp provider: a model in-process over llm-backend-vllm-cpp (--model vllm-cpp:/path/model)"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("cl-stack-code"
                ;; 0.4.0: load options (KV pool, parsers), wire-name extras,
@@ -386,7 +386,7 @@
 ;;; sets CL-STACK-CODE:*ACP-SERVER* when it loads (src/rpc.lisp, "ACP-2").
 (defsystem "cl-stack-code/acp"
   :description "cl-stack-code as an ACP agent (Zed, JetBrains, Emacs agent-shell): a code-acp-agent with methods on acp-protocol's agent-side generic functions over the SDK, served on stdio by acp-backend-stdio (cl-stack-code --acp)"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("cl-stack-code"
                (:version "acp-protocol" "0.1.0")
