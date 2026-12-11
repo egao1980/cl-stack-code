@@ -121,7 +121,7 @@
       "a shell session cannot start: the deny rule repl-spawn(image:spawn:shell) covers repl-spawn(image:spawn:shell)")
      ('(:image (:spawn) :backend "shell") :default '("repl-*" "image:spawn:*")
       "a shell session cannot start: the deny rule repl-*(image:spawn:*)")
-     ('(:image (:spawn) :backend "python") :default '("repl-eval" "python:eval") nil)
+     ('(:image (:spawn) :backend "python") :default '("repl-eval" "session:python:eval") nil)
      ('(:backend "python") :plan nil nil)
      ('(:image (:spawn)) :default '("bash" "*") nil))
   (let* ((settings (merge-settings
@@ -156,28 +156,35 @@ RESOURCES; (NIL NIL) when it has no opinion (the rules and the ask decide)."
     ((mode action resource effect)
      :ids ("default-python" "default-shell" "accept-edits-shell" "bypass-shell"
            "plan-python" "plan-shell" "plan-javascript" "plan-powershell" "plan-load"
-           "plan-spawn" "plan-attach-url" "plan-compile" "preview-python" "preview-shell"
-           "preview-spawn" "plan-lisp-pure" "plan-lisp-eval-symbol" "plan-lisp-spawn"
-           "plan-lisp-attach" "plan-lookup")
-     (:default "repl-eval" '("python:eval") nil)
-     (:default "repl-eval" '("shell:eval") nil)
-     (:accept-edits "repl-eval" '("shell:eval") nil)
-     (:bypass-permissions "repl-eval" '("shell:eval") nil)
-     (:plan "repl-eval" '("python:eval") :deny)
-     (:plan "repl-eval" '("shell:eval") :deny)
-     (:plan "debug-eval-in-frame" '("javascript:eval") :deny)
-     (:plan "inspect" '("powershell:eval") :deny)
-     (:plan "repl-load-system" '("python:load:os") :deny)
+           "plan-spawn" "plan-attach-url" "plan-attach-python" "plan-attach-powershell"
+           "plan-compile" "preview-python" "preview-shell"
+           "preview-spawn" "preview-attach-python" "plan-lisp-pure" "plan-lisp-eval-symbol"
+           "plan-lisp-load-symbol" "plan-lisp-spawn" "plan-lisp-attach" "plan-lisp-attach-host-python"
+           "plan-lookup")
+     (:default "repl-eval" '("session:python:eval") nil)
+     (:default "repl-eval" '("session:shell:eval") nil)
+     (:accept-edits "repl-eval" '("session:shell:eval") nil)
+     (:bypass-permissions "repl-eval" '("session:shell:eval") nil)
+     (:plan "repl-eval" '("session:python:eval") :deny)
+     (:plan "repl-eval" '("session:shell:eval") :deny)
+     (:plan "debug-eval-in-frame" '("session:javascript:eval") :deny)
+     (:plan "inspect" '("session:powershell:eval") :deny)
+     (:plan "repl-load-system" '("session:python:load:os") :deny)
      (:plan "repl-spawn" '("image:spawn:shell") :deny)
-     (:plan "repl-connect" '("image:ws://127.0.0.1:9229/abc") :deny)
-     (:plan "repl-compile" '("path:a.py" "python:eval") :deny)
-     (:preview "repl-eval" '("python:eval") :deny)
-     (:preview "repl-eval" '("shell:eval") :deny)
+     (:plan "repl-connect" '("image:node:ws://127.0.0.1:9229/abc") :deny)
+     (:plan "repl-connect" '("image:python:127.0.0.1:5000") :deny)
+     (:plan "repl-connect" '("image:powershell:example.org:5001") :deny)
+     (:plan "repl-compile" '("path:a.py" "session:python:eval") :deny)
+     (:preview "repl-eval" '("session:python:eval") :deny)
+     (:preview "repl-eval" '("session:shell:eval") :deny)
      (:preview "repl-spawn" '("image:spawn:python") :deny)
+     (:preview "repl-connect" '("image:python:127.0.0.1:5000") :deny)
      (:plan "repl-eval" '("lisp:pure") nil)
      (:plan "repl-eval" '("lisp:calls my:eval") nil)
+     (:plan "repl-eval" '("lisp:calls my:load:x") nil)
      (:plan "repl-spawn" '("image:spawn") nil)
      (:plan "repl-connect" '("image:127.0.0.1:4005") nil)
+     (:plan "repl-connect" '("image:python:4005") nil)
      (:plan "repl-describe" '("*") nil))
   (destructuring-bind (got feedback)
       (apply #'session-verdict (session-mode-settings mode) action resource)
@@ -188,24 +195,26 @@ RESOURCES; (NIL NIL) when it has no opinion (the rules and the ask decide)."
 (deftest runtime-session-policy-bash-denied
   (let ((settings (session-mode-settings :bypass-permissions :deny '("bash" "*"))))
     (ok (equal (list :deny cl-stack-code::+session-bash-denied-feedback+)
-               (session-verdict settings "repl-eval" "shell:eval"))
+               (session-verdict settings "repl-eval" "session:shell:eval"))
         "a deny rule on bash covers shell code")
-    (ok (equal :deny (first (session-verdict settings "repl-eval" "python:eval"))))
-    (ok (equal :deny (first (session-verdict settings "repl-load-system" "python:load:os"))))
+    (ok (equal :deny (first (session-verdict settings "repl-eval" "session:python:eval"))))
+    (ok (equal :deny (first (session-verdict settings "repl-load-system" "session:python:load:os"))))
     (ok (equal :deny (first (session-verdict settings "repl-spawn" "image:spawn:shell"))))
     (ok (null (first (session-verdict settings "repl-eval" "lisp:calls uiop:run-program")))
         "Lisp code keeps its own resources and rules"))
   (ok (null (first (session-verdict (session-mode-settings :default :deny '("bash" "bash:rm *"))
-                                    "repl-eval" "shell:eval")))
+                                    "repl-eval" "session:shell:eval")))
       "a rule on some bash commands does not reach session code (it asks)")
   (ok (equal :deny (first (session-verdict (session-mode-settings :default :deny '("*" "*"))
-                                           "repl-eval" "python:eval")))))
+                                           "repl-eval" "session:python:eval")))))
 
 (deftest runtime-session-policy-observe
   (let ((settings (session-mode-settings :default :backend "swank" :observe t)))
     (ok (equal (list :deny cl-stack-code::+session-observe-feedback+)
                (session-verdict settings "repl-spawn" "image:spawn:python")))
-    (ok (equal :deny (first (session-verdict settings "repl-connect" "image:ws://127.0.0.1:9229/x"))))
+    (ok (equal :deny (first (session-verdict settings "repl-connect" "image:node:ws://127.0.0.1:9229/x"))))
+    (ok (equal :deny (first (session-verdict settings "repl-connect" "image:python:127.0.0.1:5000")))
+        "#99: an attach to a Python helper is not Lisp")
     (ok (null (first (session-verdict settings "repl-connect" "image:127.0.0.1:4005"))))
     (ok (null (first (session-verdict settings "repl-eval" "lisp:pure"))))))
 
@@ -219,11 +228,11 @@ RESOURCES; (NIL NIL) when it has no opinion (the rules and the ask decide)."
 (deftest runtime-session-policy-explains
   (let ((decision (policy-protocol:evaluate-policy
                    'session-code
-                   (list :action "repl-eval" :resources '("lisp:reads x" "shell:eval")
+                   (list :action "repl-eval" :resources '("lisp:reads x" "session:shell:eval")
                          :context (session-policy-context (session-mode-settings :preview))))))
     (ok (eq :forbid (policy-protocol:decision-effect decision)))
     (ok (equal "area-eval" (policy-protocol:policy-rule-id (policy-protocol:decision-rule decision))))
-    (ok (equal "shell:eval" (policy-protocol:decision-resource decision)) "the resource that decided")
+    (ok (equal "session:shell:eval" (policy-protocol:decision-resource decision)) "the resource that decided")
     (ok (policy-protocol:decision-proof decision) "the decision carries its proof")
     (let ((why (policy-protocol:decision-why-not decision "bash-denied-eval")))
       (ok (and why (eq :condition (policy-protocol:policy-why-not-reason why)))
@@ -235,30 +244,36 @@ RESOURCES; (NIL NIL) when it has no opinion (the rules and the ask decide)."
 
 ;;; Texts: description, prompt section, state, banner, marker, notices.
 
-(defparameter +python-spawn-text+
-  (format nil "image: python CPython 3.12.1, pid 4242, context __main__ (spawned)~%  capabilities: eval output~%"))
+(defparameter +python-info+
+  '(:name "image" :language :python :implementation "CPython" :version "3.12.1" :pid 4242
+    :context "__main__" :capabilities (:eval :output) :spawned t)
+  "What LISP-MCP/AGENT:LISP-TOOLS-CONNECTION-INFO says of a Python session.")
 
-(defun started-session (text &rest plist)
-  "A settings object as START-LISP-IMAGE leaves it after the tool said TEXT."
+(defun started-session (info &rest plist)
+  "A settings object as START-LISP-IMAGE leaves it after the connection said
+INFO (a LISP-TOOLS-CONNECTION-INFO plist)."
   (let ((settings (apply #'session-layer plist)))
-    (cl-stack-code::%note-session-info settings text)
+    (cl-stack-code::%note-session-info settings info)
     settings))
 
 (deftest runtime-session-info
   (ok (equal '(:language "python" :implementation "CPython" :version "3.12.1" :context "__main__")
-             (cl-stack-code::%parse-session-info +python-spawn-text+)))
+             (cl-stack-code::%session-info-of +python-info+)))
   (ok (equal '(:language "shell" :implementation "GNU bash" :version "5.2.37" :context "/srv/my app (x)")
-             (cl-stack-code::%parse-session-info
-              "image: shell GNU bash 5.2.37, pid 7, context /srv/my app (x) (spawned)")))
-  (ok (null (cl-stack-code::%parse-session-info "Connected.")))
+             (cl-stack-code::%session-info-of
+              '(:name "image" :language :shell :implementation "GNU bash" :version "5.2.37"
+                :context "/srv/my app (x)")))
+      "lisp-mcp#46: no text to parse, so any context reads back")
+  (ok (null (cl-stack-code::%session-info-of nil)) "no connection")
+  (ok (null (cl-stack-code::%session-info-of '(:name "image" :closed t))) "closed")
   (ok (null (session-info (session-layer :image '(:spawn) :backend "python"))) "nothing before the start")
-  (ok (equal "CPython" (getf (session-info (started-session +python-spawn-text+ :image '(:spawn)
-                                                                            :backend "python"))
+  (ok (equal "CPython" (getf (session-info (started-session +python-info+ :image '(:spawn)
+                                                                                :backend "python"))
                              :implementation))))
 
 (deftest runtime-session-texts
   (let ((before (session-layer :image '(:spawn) :backend "python"))
-        (after (started-session +python-spawn-text+ :image '(:spawn) :backend "python")))
+        (after (started-session +python-info+ :image '(:spawn) :backend "python")))
     (ok (equal "python session (spawned)" (lisp-image-description before)))
     (ok (equal "python session (spawned, CPython 3.12.1, context __main__)"
                (lisp-image-description after)))
@@ -269,12 +284,13 @@ RESOURCES; (NIL NIL) when it has no opinion (the rules and the ask decide)."
                  :observe nil :on-debugger :turn :debuggers () :label "python session")
                (lisp-image-state after)))
     (ok (equal "javascript session"
-               (session-label (started-session "image: javascript Node.js v22.1.0, pid 1, context main (spawned)"
+               (session-label (started-session '(:name "image" :language :javascript :implementation "Node.js" :version "v22.1.0" :pid 1
+                                                 :context "main" :spawned t)
                                                :image '(:spawn) :backend "node")))
         "the language is the connection's word once it started")))
 
 (deftest runtime-session-banner-and-marker
-  (let* ((image (lisp-image-state (started-session +python-spawn-text+ :image '(:spawn)
+  (let* ((image (lisp-image-state (started-session +python-info+ :image '(:spawn)
                                                                        :backend "python")))
          (state (fresh-state :cwd #p"/srv/app/" :image image)))
     (ok (null (image-banner-text state)))
@@ -309,7 +325,7 @@ second line")))
 
 (deftest runtime-session-system-prompt
   (with-project (project config) '()
-    (let ((settings (started-session +python-spawn-text+ :image '(:spawn) :backend "python"))
+    (let ((settings (started-session +python-info+ :image '(:spawn) :backend "python"))
           (tools (lt:make-lisp-tools :root project)))
       (unwind-protect
            (let ((prompt (assemble-system-prompt project :settings settings :user-config-dir config
@@ -356,7 +372,7 @@ arguments) runs; else the reason to skip."
                   (session-settings "image" "spawn" "backend" "python"))
       (multiple-value-bind (exit out err backend)
           (session-stream-run project config
-                              '("--allowed-tools" "repl-eval(python:eval)" "divide")
+                              '("--allowed-tools" "repl-eval(session:python:eval)" "divide")
                               (list (list :tool "repl-eval" (json-args "code" "6 * 7"))
                                     (list :tool "repl-eval" (json-args "code" "1 / 0"))
                                     (list :tool "debug-backtrace" "{}")
@@ -388,7 +404,7 @@ arguments) runs; else the reason to skip."
     (with-project (project config) '()
       (multiple-value-bind (exit out err backend)
           (session-stream-run project config
-                              '("--session" "python" "--allowed-tools" "repl-eval(python:eval)" "wait")
+                              '("--session" "python" "--allowed-tools" "repl-eval(session:python:eval)" "wait")
                               (list (list :tool "repl-eval"
                                           (json-args "code" "import time; time.sleep(3); 7" "timeout" 1))
                                     (list :tool "job-wait" (json-args "id" "j1" "timeout" 30))
@@ -415,18 +431,18 @@ arguments) runs; else the reason to skip."
            "python-accept-edits" "shell-ask" "shell-allow" "shell-deny" "shell-bypass"
            "shell-allow-python-only")
      ("python" "1 + 1" '() "denied" "headless")
-     ("python" "1 + 1" '("--allowed-tools" "repl-eval(python:eval)") "done" nil)
+     ("python" "1 + 1" '("--allowed-tools" "repl-eval(session:python:eval)") "done" nil)
      ("python" "1 + 1" '("--allowed-tools" "repl-eval") "done" nil)
-     ("python" "1 + 1" '("--allowed-tools" "repl-eval" "--disallowed-tools" "repl-eval(python:eval)")
+     ("python" "1 + 1" '("--allowed-tools" "repl-eval" "--disallowed-tools" "repl-eval(session:python:eval)")
       "denied" "denied")
      ("python" "1 + 1" '("--permission-mode" "bypassPermissions") "done" nil)
      ("python" "1 + 1" '("--permission-mode" "acceptEdits") "denied" "headless")
      ("shell" "echo $((1 + 1))" '() "denied" "headless")
-     ("shell" "echo $((1 + 1))" '("--allowed-tools" "repl-eval(shell:eval)") "done" nil)
-     ("shell" "echo $((1 + 1))" '("--allowed-tools" "repl-eval" "--disallowed-tools" "*(shell:eval)")
+     ("shell" "echo $((1 + 1))" '("--allowed-tools" "repl-eval(session:shell:eval)") "done" nil)
+     ("shell" "echo $((1 + 1))" '("--allowed-tools" "repl-eval" "--disallowed-tools" "*(session:shell:eval)")
       "denied" "denied")
      ("shell" "echo $((1 + 1))" '("--permission-mode" "bypassPermissions") "done" nil)
-     ("shell" "echo $((1 + 1))" '("--allowed-tools" "repl-eval(python:eval)") "denied" "headless"))
+     ("shell" "echo $((1 + 1))" '("--allowed-tools" "repl-eval(session:python:eval)") "denied" "headless"))
   ;; reason: "headless" = an ask -p could not put to anyone; "denied" = a rule
   (let ((why (if (string= backend "python") (python-missing) (bash-missing))))
     (if why
@@ -515,7 +531,7 @@ arguments) runs; else the reason to skip."
         (ok (uiop:string-prefix-p "python session (spawned, "
                                   (getf (state-image (code-program-state program)) :description)))
         (send-line tui "multiply")
-        (ok (wait-screen tui "Permission" :timeout *image-timeout*) "python:eval asks")
+        (ok (wait-screen tui "Permission" :timeout *image-timeout*) "session:python:eval asks")
         (ok (on-screen tui "repl-eval"))
         (ok (= 1 (length (scripted-requests backend))) "nothing ran yet")
         (h:tui-type tui "1")

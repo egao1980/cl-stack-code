@@ -118,22 +118,26 @@
 ;;;   src/arguments.lisp). They spawn only; attach is for swank and slynk.
 ;;; - Code on such a session runs in its own process, outside the sandbox of
 ;;;   the bash tool, with the power of the shell. lisp-mcp/agent gives it the
-;;;   resources "<language>:eval", "<language>:load:<name>" and
-;;;   "image:spawn:<backend>"; with no rule every call asks.
+;;;   resources "session:<language>:eval", "session:<language>:load:<name>",
+;;;   "image:spawn:<backend>" and, for an attach, "image:<backend>:<host>:<port>"
+;;;   or "image:<backend>:<url>" (lisp-mcp 0.12.0, lisp-mcp#47 #48); with no
+;;;   rule every call asks. A Lisp scan resource ("lisp:calls x:eval") cannot
+;;;   match these globs.
 ;;; - CHECK-LISP-IMAGE-SETTINGS refuses such a session (CODE-USAGE-ERROR, exit
 ;;;   2) in plan and preview mode, with attach or observe, with a program /
 ;;;   command that does not go with the backend, when the policy below
 ;;;   forbids its spawn, and when a deny rule covers
 ;;;   repl-spawn(image:spawn:<backend>).
 ;;; - The policy SESSION-CODE (policy-protocol) decides tool calls, whatever
-;;;   the settings' backend (the agent can spawn a session itself with
-;;;   repl-spawn). Facts: (mode <permission mode>), (bash denied) when a deny
-;;;   rule hides the bash tool, (session observe). It forbids the three
-;;;   resources above and an attach by ws:// URL in plan and preview mode and
-;;;   when bash is denied, and spawn / URL attach in observe mode.
+;;;   the settings' backend (the agent can spawn or attach a session itself
+;;;   with repl-spawn / repl-connect). Facts: (mode <permission mode>), (bash
+;;;   denied) when a deny rule hides the bash tool, (session observe). It
+;;;   forbids the resources above in plan and preview mode and when bash is
+;;;   denied, and a spawn or an attach that is not Lisp in observe mode.
 ;;;   SESSION-PERMISSION-POLICY is its :permission-policy function;
 ;;;   CODE-PERMISSION-POLICY (src/mcp.lisp) puts it first.
-;;; - START-LISP-IMAGE keeps what the connection said (language,
+;;; - START-LISP-IMAGE keeps what the connection says about itself
+;;;   (LISP-MCP/AGENT:LISP-TOOLS-CONNECTION-INFO, lisp-mcp#46: language,
 ;;;   implementation, version, context) in the settings object: SESSION-INFO.
 ;;;   Descriptions, the prompt section, the banner, the status marker and the
 ;;;   notices name the language ("python session") and never a Lisp backend or
@@ -175,13 +179,17 @@
   "#97: the deny feedback of a spawn or URL attach in observe mode.")
 
 (defparameter +session-resource-patterns+
-  '(("eval" "*:eval") ("load" "*:load:*") ("spawn" "image:spawn:*")
-    ("attach-ws" "image:ws://*") ("attach-wss" "image:wss://*"))
-  "#97: (id-suffix glob) of the resources lisp-mcp/agent gives a call that
-runs or starts code outside a Lisp image.")
+  '(("eval" "session:*:eval") ("load" "session:*:load:*") ("spawn" "image:spawn:*")
+    ("attach-python" "image:python:*:*") ("attach-powershell" "image:powershell:*:*")
+    ("attach-node" "image:node:*:*") ("attach-page" "image:page:*:*"))
+  "#97: (id-suffix glob) of the resources lisp-mcp/agent (0.12.0) gives a call
+that runs, starts or attaches code outside a Lisp image. An attach glob needs
+host and port (or a URL, which has a colon), so a Lisp attach to a host named
+python (\"image:python:4005\") does not match it.")
 
-;; :LAST-MATCH: a resource of the Lisp form scanner (\"lisp:calls x:eval\")
-;; ends at the last rule, a permit, which the adapter reads as no opinion.
+;; Only forbids: a resource no glob matches (a Lisp scan resource such as
+;; "lisp:calls x:eval", lisp-mcp#48) gets no decision, which the adapter
+;; reads as no opinion. 0.21.0 drops the old permit on the lisp: prefix.
 (setf (stack-policy:find-policy 'session-code)
       (stack-policy:make-policy
        :name "session-code"
@@ -197,8 +205,7 @@ runs or starts code outside a Lisp image.")
                (loop for (suffix glob) in (cddr +session-resource-patterns+)
                      collect `(forbid :id ,(format nil "observe-~a" suffix) :resource ,glob
                                       :when (session observe)
-                                      :feedback ,+session-observe-feedback+))
-               '((permit :id "lisp-code" :resource (:prefix "lisp:"))))))
+                                      :feedback ,+session-observe-feedback+)))))
 
 (defun session-policy-context (settings &optional (mode (settings-permission-mode settings)))
   "#97: the facts SESSION-CODE decides on for SETTINGS in permission MODE."
@@ -326,30 +333,31 @@ Lisp), \"cannot start the <backend> session: <cause>\"."
                   (%lisp-image-failure image nil "every lisp tool is hidden by a deny rule"))
                 (make keep))))))))
 
-(defun %parse-session-info (text)
-  "#97: (:language L :implementation I :version V :context C) from the first
-line of a repl-spawn / repl-connect result, lisp-mcp's
-\"NAME: LANGUAGE IMPLEMENTATION VERSION, pid P, context C (spawned)\"; NIL
-when TEXT is not such a line. lisp-mcp/agent has no reader for a connection's
-info, so the text is the interface."
-  (let* ((line (%image-first-line text))
-         (start (search ": " line))
-         (pid (search ", pid " line))
-         (context (search ", context " line))
-         (end (search " (" line :from-end t)))
-    (when (and start pid context end (< start pid context end))
-      (let ((words (remove "" (uiop:split-string (subseq line (+ start 2) pid) :separator " ")
-                           :test #'string=)))
-        (when (>= (length words) 2)
-          (list :language (first words)
-                :implementation (format nil "~{~a~^ ~}" (butlast (rest words)))
-                :version (car (last words))
-                :context (subseq line (+ context (length ", context ")) end)))))))
+(defun %session-info-of (info)
+  "#97: SESSION-INFO's plist (:language :implementation :version :context, of
+strings) from INFO, the plist of LISP-MCP/AGENT:LISP-TOOLS-CONNECTION-INFO
+(lisp-mcp#46); NIL when INFO has no language (no such connection, closed or
+stopped)."
+  (let ((language (getf info :language)))
+    (when language
+      (flet ((text (key)
+               (let ((value (getf info key)))
+                 (and value (princ-to-string value)))))
+        (list :language (string-downcase (string language))
+              :implementation (text :implementation)
+              :version (text :version)
+              :context (text :context))))))
 
-(defun %note-session-info (settings text)
-  "Keep %PARSE-SESSION-INFO of TEXT under :INFO in SETTINGS's session plist
-(the run's own merged settings object)."
-  (let ((info (%parse-session-info text)))
+(defun %connection-info (tools)
+  "LISP-TOOLS-CONNECTION-INFO of the product's connection on TOOLS, or NIL
+when the session cannot say: it has started, and what it says is only shown."
+  (handler-case (lt:lisp-tools-connection-info tools +lisp-image-connection+)
+    (repl-protocol:repl-error () nil)))
+
+(defun %note-session-info (settings info)
+  "Keep %SESSION-INFO-OF INFO (LISP-TOOLS-CONNECTION-INFO's plist) under :INFO
+in SETTINGS's session plist (the run's own merged settings object)."
+  (let ((info (%session-info-of info)))
     (when info
       (setf (slot-value settings 'lisp-image)
             (list* :info info (copy-list (settings-lisp-image settings)))))
@@ -394,7 +402,7 @@ what the connection said about itself is kept in SETTINGS (SESSION-INFO)."
                                                     "name" +lisp-image-connection+
                                                     (append (and program (list "program" program))
                                                             (and command (list "command" command))))))))
-            (%note-session-info settings text)
+            (%note-session-info settings (%connection-info tools))
             text)
         ;; ERROR, not SERIOUS-CONDITION: an interrupt keeps its own exit.
         (error (e)

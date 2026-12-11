@@ -10,6 +10,11 @@ Version **0.15.0** (the built binary does TLS: cl-stack-ssl 3.5.9.4; macOS: clea
 cl-stack-code -p "fix the failing test" --output-format stream-json --permission-mode acceptEdits
 ```
 
+0.21.0:
+- lisp-mcp 0.12.0. Session resources are renamed: `python:eval` is now `session:python:eval`, `<language>:load:<name>` is `session:<language>:load:<name>` (lisp-mcp#48). Rewrite rules such as `repl-eval(python:eval)` to `repl-eval(session:python:eval)`. A Lisp scan resource such as `lisp:calls x:eval` can no longer match a session rule.
+- `repl-connect` to a Python, PowerShell or Node.js session is `image:<backend>:<host>:<port>` (or `image:<backend>:<url>`), so plan, preview, observe mode and a deny rule on `bash` refuse it like a spawn (lisp-mcp#47).
+- The banner, the status line and the init event read the session's language, implementation, version and context from `lisp-tools-connection-info` (lisp-mcp#46) instead of the first line of the spawn result.
+
 0.20.1:
 - Stack calls in place of private copies (#24): RFC 3339 times from datetime-protocol, the unit owner filter uses ai-agent-protocol's linear `glob-match-p` (the old matcher was exponential on `a*a*a*…b`), plan files' execute bits through `cl-stack-pathlib:fs-chmod` (no `chmod` process), and `<instructions path>` / `<file path>` attributes are escaped with `xml-protocol:xml-escape`.
 - lisp-mcp 0.9.0: the lisp tools are made with `:tools :all`, so an image offers its tools again (lisp-mcp#21 made `()` mean none).
@@ -65,7 +70,7 @@ Settings:
 
 ```
 cl-stack-code -p "why does parse() fail on empty input?" --session python \
-  --allowed-tools "repl-eval(python:eval)"
+  --allowed-tools "repl-eval(session:python:eval)"
 ```
 
 Here the agent can import the project's module, call `parse("")`, stop at the error and read the backtrace and the locals with the debug tools.
@@ -80,8 +85,8 @@ Security notes. Please read them before you allow anything:
 - Code sent to such a session runs in its own process with your rights. It is as powerful as the `bash` tool, and the sandbox that confines `bash` in plan and preview mode does not cover it.
 - With no rule, every call that runs code asks first (`repl-eval`, `debug-eval-in-frame`, `inspect` with code, `repl-load-system`, `repl-compile`, `repl-trace`). Headless `-p` cannot ask, so it refuses the call. Over the SDK, `--rpc` and `--acp` the ask is an approval request.
 - Rules use the tool name and the resource, as for every tool:
-  - `"repl-eval(python:eval)"` allows Python code; `"*(shell:eval)"` in `deny` refuses shell code from every tool
-  - the resources are `python:eval`, `javascript:eval`, `shell:eval`, `powershell:eval`, `<language>:load:<name>` for `repl-load-system`, and `image:spawn:<backend>` for `repl-spawn`
+  - `"repl-eval(session:python:eval)"` allows Python code; `"*(session:shell:eval)"` in `deny` refuses shell code from every tool
+  - the resources are `session:python:eval`, `session:javascript:eval`, `session:shell:eval`, `session:powershell:eval`, `session:<language>:load:<name>` for `repl-load-system`, `image:spawn:<backend>` for `repl-spawn`, and `image:<backend>:<host>:<port>` (or `image:<backend>:<url>`) for `repl-connect` to such a session; a Swank or Slynk attach is `image:<host>:<port>`
   - `"repl-eval"` alone allows code on every session, Lisp or other
 - `bypassPermissions` approves these calls, as it approves `bash`.
 - Plan mode and preview mode refuse a session that is not Lisp: the run does not start (exit 2). If you switch to one of them later in the interactive mode, the session tools are not offered there; the SDK, `--rpc` and `--acp` refuse the switch.
