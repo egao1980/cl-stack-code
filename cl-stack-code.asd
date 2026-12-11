@@ -7,7 +7,7 @@
                ;; 0.17.0 (H3e-2b): deferred tool loading (ai-agent-protocol#44)
                ;; 0.20.1: agent:glob-match-p (one linear matcher, #24)
                (:version "ai-agent-protocol" "0.21.0")
-               ;; platform.lisp: Mach exception ports (macOS)
+               ;; platform.lisp: native stderr (#92)
                "cffi"
                ;; TLS in the built binary: 3.5.9.4 drops the build image's SSL_CTX on save
                (:version "cl-stack-ssl" "3.5.9.4")
@@ -79,7 +79,7 @@
                ;; (H3e-2a): channel units for stdio MCP servers (#13)
                (:version "supervisor-protocol" "0.5.0")
                (:version "supervisor-protocol/search" "0.5.0")
-               (:version "process-protocol" "0.4.1")
+               (:version "process-protocol" "0.6.0")
                ;; R4d-4b: plan mode's shell runs confined (Windows: none until R4e-1)
                (:version "compute-protocol" "0.3.2")
                (:feature :darwin (:version "compute-backend-seatbelt" "0.1.1"))
