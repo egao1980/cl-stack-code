@@ -15,7 +15,7 @@
                       :steps (list (list :tool "repl-eval" (json-args "code" "6 * 7")) "42."))
         (let ((sid (req (new-session-id ra project) :seconds 120)))
           (ok (equal "end_turn" (req (stop-reason ra sid "multiply") :seconds 120)))
-          (ok (= 1 (length (permission-requests client))) "python:eval asks the editor first")
+          (ok (= 1 (length (permission-requests client))) "session:python:eval asks the editor first")
           (ok (has "42" (request-text (second (scripted-requests backend))))
               "allowed once, the code ran"))))))
 
