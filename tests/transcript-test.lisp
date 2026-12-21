@@ -203,16 +203,6 @@ beta
 
 ;;; #56: control characters in transcript text.
 
-(deftest-parametrize display-texts
-    ((text expected)
-     ("plain" "plain")
-     ((format nil "  1~cfoo" #\Tab) "  1     foo")
-     ((format nil "a~cb~%~cc" #\Tab #\Tab) (format nil "a       b~%        c"))
-     ((format nil "one~c~%two" #\Return) (format nil "one~%two"))
-     ((format nil "x~c[31my" (code-char 27)) (format nil "x~c[31my" (code-char #xFFFD)))
-     ((format nil "bell~c" (code-char 7)) (format nil "bell~c" (code-char #xFFFD))))
-  (ok (equal expected (display-text text)) text))
-
 (defun screen-after (frames cols rows)
   "Feed FRAMES (lists of line strings) to an emulator COLS × ROWS, each frame
 drawn on a canvas from the transcript's runs and sent as RENDER-DIFF from the
@@ -233,7 +223,8 @@ one before. → (values emulator screen lines, the last canvas's lines)."
 
 (deftest transcript-tabs-leave-no-stale-cells
   ;; A read result whose first line has a tab (cat -n style), then the same
-  ;; row redrawn shorter: the screen matches the canvas.
+  ;; row redrawn shorter: the screen matches the canvas, and DRAW-TEXT turns
+  ;; the tab into blanks before it reaches the canvas.
   (let* ((long (make-entry :kind :tool :name "read" :input "{\"file_path\":\"a.lisp\"}"
                            :status :done
                            :result (format nil "    15~c(error 'invalid-duration :text text :reason reason)))~%    16~cx"
@@ -246,5 +237,9 @@ one before. → (values emulator screen lines, the last canvas's lines)."
       (ok (equal (mapcar (lambda (l) (string-right-trim " " l)) canvas)
                  (mapcar (lambda (l) (string-right-trim " " l)) screen))
           (format nil "the screen is the canvas:~%~{~a~%~}" screen)))
-    (ok (not (find #\Tab (format nil "~{~a~}" (line-strings (transcript-lines (list long) 60)))))
-        "no tab reaches the canvas")))
+    (let* ((lines (transcript-lines (list long) 60))
+           (canvas (tui:make-canvas 60 (max 1 (length lines)))))
+      (loop for line in lines for y from 0
+            do (w:draw-runs canvas 0 y line))
+      (ok (not (find #\Tab (format nil "~{~a~}" (tui:canvas-lines canvas))))
+          "no tab reaches the canvas"))))

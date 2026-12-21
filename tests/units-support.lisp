@@ -54,17 +54,32 @@
       (format *error-output* "~&;; quiet-shutdown: ~a: ~a~%" (type-of e) e))))
 
 (defun delete-supervisor-base (base)
-  "DELETE-TEMP-BASE, retried for up to 5 s on Windows while a unit log file is
-still open there (supervisor-protocol#15: a stopped :rpc unit's segment
-sometimes outlives SHUTDOWN-SUPERVISOR for a moment). Elsewhere, once."
-  (if (uiop:os-windows-p)
-      (loop for try from 1
-            do (handler-case (return (delete-temp-base base))
-                 (file-error (e)
-                   (when (>= try 10) (error e))
-                   (format *error-output* "~&;; delete-supervisor-base: retry ~d: ~a~%" try e)
-                   (sleep 0.5))))
-      (delete-temp-base base)))
+  "DELETE-TEMP-BASE once, no retry: supervisor-protocol#15 closed (not
+reproducible in 300 Windows rounds). On Windows a failure names the process
+holding each file left behind (Restart Manager, tests/fixtures/rm-holders.ps1)."
+  (flet ((holders (path)
+           (let ((ps1 (asdf:system-relative-pathname "cl-stack-code/tests"
+                                                     "tests/fixtures/rm-holders.ps1")))
+             (or (ignore-errors
+                   (string-trim '(#\Space #\Tab #\Newline #\Return)
+                                (nth-value 1 (uiop:run-program
+                                              (list "powershell" "-NoProfile" "-ExecutionPolicy" "Bypass"
+                                                    "-File" (uiop:native-namestring ps1)
+                                                    (uiop:native-namestring path))
+                                              :output :string :error-output :output))))
+                 "holders: unknown"))))
+    (handler-case (delete-temp-base base)
+      (file-error (e)
+        (if (uiop:os-windows-p)
+            (let ((stuck '()))
+              (when (uiop:directory-exists-p base)
+                (uiop:collect-sub*directories
+                 base t t
+                 (lambda (d)
+                   (dolist (f (uiop:directory-files d))
+                     (push (cons (namestring f) (holders f)) stuck)))))
+              (error "delete-supervisor-base: ~a~@[; held: ~s~]" e (nreverse stuck)))
+            (error e))))))
 
 (defun call-with-test-supervisor (fn &rest keys)
   (let ((base (temp-base)))

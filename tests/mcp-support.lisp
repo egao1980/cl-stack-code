@@ -193,6 +193,13 @@ too long\")."
          (slash (position #\/ s :start (+ start 3))))
     (if slash (subseq s slash (or (position #\? s :start slash) (length s))) "/")))
 
+(defun %url-authority (url)
+  "HOST[:PORT] of URL."
+  (let* ((s (princ-to-string url))
+         (start (+ 3 (search "://" s)))
+         (end (or (position #\/ s :start start) (length s))))
+    (subseq s start end)))
+
 (defmethod http-protocol:send ((backend loopback-http-backend) client request &key)
   (declare (ignore client))
   (let* ((headers (%header-alist (http-protocol:http-request-headers request)))
@@ -201,9 +208,12 @@ too long\")."
          (content (http-protocol:http-request-content request))
          (body (if (stringp content)
                    content
-                   (babel:octets-to-string (coerce content '(vector (unsigned-byte 8)))
-                                           :encoding :utf-8)))
+                   (encoding-protocol:decode-octets (or content #()) :encoding :utf-8)))
          (path (%url-path (http-protocol:http-request-url request))))
+    ;; 0.5.0: the Host a client puts on the wire (the server's Host guard checks it).
+    (unless (gethash "host" header-table)
+      (setf (gethash "host" header-table)
+            (%url-authority (http-protocol:http-request-url request))))
     (push (list (http-protocol:http-request-method request) path headers body)
           (loopback-requests backend))
     (destructuring-bind (status plist parts)
@@ -235,7 +245,8 @@ too long\")."
 
 (defun make-loopback-backend (&optional (server (fake-http-mcp-server)))
   (make-instance 'loopback-http-backend
-                 :app (mcp-backend-streamable-http:make-mcp-app server :path "/mcp")))
+                 :app (mcp-backend-streamable-http:make-mcp-app
+                       server :path "/mcp" :allowed-hosts '("mcp.test"))))
 
 (defun loopback-header (backend name)
   "The value of header NAME in the last request BACKEND saw."

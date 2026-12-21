@@ -142,7 +142,6 @@
    #:tool-call-texts
    #:approval-message
    #:transcript-lines
-   #:display-text
    #:terminal-editor-p
    #:status-line-text
 
@@ -695,5 +694,5 @@
 
 (in-package #:cl-stack-code)
 
-(defparameter +version+ "0.21.0"
+(defparameter +version+ "0.21.1"
   "The product version, as in the .asd.")
