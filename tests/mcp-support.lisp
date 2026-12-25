@@ -210,7 +210,10 @@ too long\")."
         (funcall (loopback-app backend)
                  (list :request-method (http-protocol:http-request-method request)
                        :path-info path :server-name "mcp.test" :server-port 80
-                       :headers header-table :raw-body body))
+                       :headers header-table ;; mcp-backend-streamable-http 0.6.0: Content-Type as Clack puts it in the env
+                       :content-type
+                       (gethash "content-type" header-table)
+                       :raw-body body))
       (let ((h (make-hash-table :test 'equal)))
         (loop for (k v) on plist by #'cddr do (setf (gethash (string-downcase (string k)) h) v))
         (make-instance 'http-protocol:http-response
