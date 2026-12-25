@@ -62,11 +62,11 @@ holding each file left behind (Restart Manager, tests/fixtures/rm-holders.ps1)."
                                                      "tests/fixtures/rm-holders.ps1")))
              (or (ignore-errors
                    (string-trim '(#\Space #\Tab #\Newline #\Return)
-                                (nth-value 1 (uiop:run-program
-                                              (list "powershell" "-NoProfile" "-ExecutionPolicy" "Bypass"
-                                                    "-File" (uiop:native-namestring ps1)
-                                                    (uiop:native-namestring path))
-                                              :output :string :error-output :output))))
+                                (uiop:run-program
+                                 (list "powershell" "-NoProfile" "-ExecutionPolicy" "Bypass"
+                                       "-File" (uiop:native-namestring ps1)
+                                       (uiop:native-namestring path))
+                                 :output :string :error-output :output)))
                  "holders: unknown"))))
     (handler-case (delete-temp-base base)
       (file-error (e)
@@ -78,7 +78,10 @@ holding each file left behind (Restart Manager, tests/fixtures/rm-holders.ps1)."
                  (lambda (d)
                    (dolist (f (uiop:directory-files d))
                      (push (cons (namestring f) (holders f)) stuck)))))
-              (error "delete-supervisor-base: ~a~@[; held: ~s~]" e (nreverse stuck)))
+              (progn
+                (format *error-output* "~&;; delete-supervisor-base: ~a~@[; held: ~s~]~%"
+                        e (nreverse stuck))
+                (error e)))
             (error e))))))
 
 (defun call-with-test-supervisor (fn &rest keys)

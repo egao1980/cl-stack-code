@@ -69,9 +69,10 @@
 ;;;   :plan       (H5a) "● plan <id8>: N file[s] changed" (ID the plan id,
 ;;;               N = (length INPUT), INPUT the plan changes), then each line
 ;;;               of (MD:RENDER-DIFF-LINES text (- WIDTH 2)) after "  "
-;;; Styles are free; tests compare W:RUNS-STRING of each line. Text is not
-;;; rewritten here: TUI-PROTOCOL:DRAW-TEXT expands tabs to tab stops and
-;;; shows C0/DEL/C1 as U+FFFD when a line is drawn (#56, #107).
+;;; Styles are free; tests compare W:RUNS-STRING of each line. Every text
+;;; goes through DISPLAY-TEXT first (#56, #116): tabs expanded, a CR before LF
+;;; dropped. APPROVAL-MESSAGE's text does too. The other control characters
+;;; are left to TUI-PROTOCOL:DRAW-TEXT, which shows them as U+FFFD (#107).
 
 (defstruct (entry (:constructor make-entry
                                 (&key kind text id name input status result error-p)))
@@ -280,8 +281,8 @@ buffer). Never signals."
   "→ the approval dialog message for INVOCATION (an AGENT-INVOCATION)."
   (let* ((name (agent:agent-invocation-name invocation))
          (args (agent:agent-invocation-arguments invocation))
-         (summary (tool-call-summary name args))
-         (diff (tool-call-preview root name args)))
+         (summary (display-text (tool-call-summary name args)))
+         (diff (let ((d (tool-call-preview root name args))) (and d (display-text d)))))
     (if (null diff)
         summary
         (let* ((lines (%text-lines diff))
@@ -289,6 +290,48 @@ buffer). Never signals."
                (more (- (length lines) (length shown))))
           (format nil "~a~{~%~a~}~:[~;~%… +~d more lines~]"
                   summary shown (plusp more) more)))))
+
+;;; #116: layout the canvas cannot do for us. TUI-PROTOCOL:DRAW-TEXT expands a
+;;; tab to the next tab stop and shows the other controls as U+FFFD (#107), but
+;;; W:WRAP-RUNS and W:TRUNCATE-RUNS measure a tab as TP:STRING-WIDTH does, so a
+;;; tab-indented line would wrap as if it fits and then be clipped. Tabs are
+;;; expanded here, before the text is measured. A CR before LF is a line ending,
+;;; not a control character to show.
+
+(defconstant +tab-width+ 8)
+
+(defun display-text (text)
+  "TEXT ready to measure and wrap: a tab → spaces up to the next multiple of
++TAB-WIDTH+ columns (counted from the line start), a CR before LF dropped.
+Other control characters stay: TUI-PROTOCOL:DRAW-TEXT shows them as U+FFFD.
+TEXT itself when it has neither."
+  (if (not (find-if (lambda (c) (or (char= c #\Tab) (char= c #\Return))) text))
+      text
+      (with-output-to-string (out)
+        (let ((column 0) (n (length text)))
+          (dotimes (i n)
+            (let ((c (char text i)))
+              (cond ((char= c #\Newline)
+                     (write-char c out) (setf column 0))
+                    ((char= c #\Tab)
+                     (let ((pad (- +tab-width+ (mod column +tab-width+))))
+                       (dotimes (k pad) (write-char #\Space out))
+                       (incf column pad)))
+                    ((and (char= c #\Return) (< (1+ i) n) (char= (char text (1+ i)) #\Newline)))
+                    (t (write-char c out)
+                       (incf column (terminal-protocol:char-width c))))))))))
+
+(defun %display-entry (entry)
+  "ENTRY with its text and string result through DISPLAY-TEXT."
+  (let ((text (entry-text entry))
+        (result (entry-result entry)))
+    (if (and (or (not (stringp text)) (eq text (display-text text)))
+             (or (not (stringp result)) (eq result (display-text result))))
+        entry
+        (let ((copy (copy-entry entry)))
+          (when (stringp text) (setf (entry-text copy) (display-text text)))
+          (when (stringp result) (setf (entry-result copy) (display-text result)))
+          copy))))
 
 ;;; Lines.
 
@@ -311,8 +354,9 @@ the others."
 (defun %tool-entry-lines (entry width)
   (let* ((header (w:truncate-runs
                   (list (w:text-run (concatenate 'string "● "
-                                                 (tool-call-summary (entry-name entry)
-                                                                    (entry-input entry)))
+                                                 (display-text
+                                                  (tool-call-summary (entry-name entry)
+                                                                     (entry-input entry))))
                                     :bold t))
                   width))
          (status (entry-status entry))
@@ -336,6 +380,7 @@ the others."
                 (t '())))))
 
 (defun %entry-lines (entry width last-p streaming)
+  (setf entry (%display-entry entry))
   (ecase (entry-kind entry)
     (:user (%prefixed "> " (w:wrap-runs (entry-text entry) (max 1 (- width 2))) "  "))
     (:assistant

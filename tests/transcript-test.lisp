@@ -203,6 +203,17 @@ beta
 
 ;;; #56: control characters in transcript text.
 
+(deftest-parametrize display-texts
+    ((text expected)
+     ("plain" "plain")
+     ((format nil "  1~cfoo" #\Tab) "  1     foo")
+     ((format nil "a~cb~%~cc" #\Tab #\Tab) (format nil "a       b~%        c"))
+     ((format nil "one~c~%two" #\Return) (format nil "one~%two"))
+     ;; #107: the other controls are left for TUI:DRAW-TEXT
+     ((format nil "x~c[31my" (code-char 27)) (format nil "x~c[31my" (code-char 27)))
+     ((format nil "bell~c" (code-char 7)) (format nil "bell~c" (code-char 7))))
+  (ok (equal expected (display-text text)) text))
+
 (defun screen-after (frames cols rows)
   "Feed FRAMES (lists of line strings) to an emulator COLS × ROWS, each frame
 drawn on a canvas from the transcript's runs and sent as RENDER-DIFF from the
@@ -243,3 +254,32 @@ one before. → (values emulator screen lines, the last canvas's lines)."
             do (w:draw-runs canvas 0 y line))
       (ok (not (find #\Tab (format nil "~{~a~}" (tui:canvas-lines canvas))))
           "no tab reaches the canvas"))))
+
+(deftest transcript-tabs-wrap-at-tab-stops
+  ;; #116: a tab is measured as the cells it takes, so a tab-indented line
+  ;; wraps instead of being clipped at the canvas edge.
+  (let* ((text (format nil "~c~a" #\Tab (make-string 60 :initial-element #\x)))
+         (rows (line-strings (transcript-lines (list (make-entry :kind :notice :text text)) 40))))
+    (ok (every (lambda (row) (<= (length row) 40)) rows) "every row fits the width")
+    (ok (not (find #\Tab (format nil "~{~a~}" rows))) "no tab in the rows")
+    (ok (eql 60 (count #\x (format nil "~{~a~}" rows))) "no cell is lost"))
+  ;; A line that fits is not wrapped: the tab is its eight cells.
+  (ok (equal '("        ab")
+             (line-strings (transcript-lines
+                            (list (make-entry :kind :notice :text (format nil "~cab" #\Tab)))
+                            40)))
+      "the tab takes eight cells"))
+
+(deftest transcript-crlf-lines-show-no-replacement
+  ;; #116: a CR before LF is a line ending; it draws nothing.
+  (let* ((entry (make-entry :kind :tool :name "read" :input "{\"file_path\":\"a.txt\"}"
+                            :status :done
+                            :result (format nil "one~c~%two~c~%" #\Return #\Return)))
+         (lines (transcript-lines (list entry) 60))
+         (canvas (tui:make-canvas 60 (max 1 (length lines)))))
+    (loop for line in lines for y from 0
+          do (w:draw-runs canvas 0 y line))
+    (let ((drawn (format nil "~{~a~}" (tui:canvas-lines canvas))))
+      (ok (not (find (code-char #xFFFD) drawn)) "no U+FFFD on the canvas")
+      (ok (search "one" drawn)))
+    (ok (not (find #\Return (format nil "~{~a~}" (line-strings lines)))) "no CR in the rows")))

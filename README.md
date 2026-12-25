@@ -10,9 +10,16 @@ Version **0.15.0** (the built binary does TLS: cl-stack-ssl 3.5.9.4; macOS: clea
 cl-stack-code -p "fix the failing test" --output-format stream-json --permission-mode acceptEdits
 ```
 
+0.21.3:
+- tui-protocol 0.4.0 shows control characters as U+FFFD in `draw-text`, so `display-text` no longer replaces them (#107). It still expands tabs and drops a CR before LF, since lines are measured and wrapped before they are drawn (#116).
+- Tests: `encoding-protocol` decodes the MCP loopback body (#112); the Swank test image asks for the swank backend as lisp-mcp now defaults to Slynk (#109); supervisor test state directories are deleted once, naming any Windows holder on failure (#108).
+
+0.21.2:
+- Tests: a child Lisp (pty, `--rpc`, `--acp`, the compile check) loads cl-repo's `CL_REPO_IMAGE_SETUP` file (cl-repository#527) for the registry and the fasl root; it no longer copies the output translations, which named `CL-REPO-FASL-KEY` (#118).
+
 0.21.1:
-- tui-protocol 0.4.0 handles tabs and control characters in `draw-text`, replacing the app-side `display-text` guard (#107).
-- Tests: `encoding-protocol` decodes the MCP loopback body and the loopback server sends `Host: mcp.test` for mcp-backend-streamable-http 0.5.x (#112); the Swank test image asks for the swank backend as lisp-mcp now defaults to Slynk (#109); supervisor test state directories are deleted once, naming any Windows holder on failure (#108).
+- revision-backend-git 0.5.2 and revision-backend-jj 0.3.4: load with cl-stack-pathlib 0.20 (revision-backend-git#15, revision-backend-jj#14).
+- Tests: the in-process MCP env carries `:content-type` and a Host header, which mcp-backend-streamable-http 0.6.0 checks (415 / 403 without them) (#117).
 
 0.21.0:
 - lisp-mcp 0.12.0. Session resources are renamed: `python:eval` is now `session:python:eval`, `<language>:load:<name>` is `session:<language>:load:<name>` (lisp-mcp#48). Rewrite rules such as `repl-eval(python:eval)` to `repl-eval(session:python:eval)`. A Lisp scan resource such as `lisp:calls x:eval` can no longer match a session rule.
