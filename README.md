@@ -10,6 +10,9 @@ Version **0.15.0** (the built binary does TLS: cl-stack-ssl 3.5.9.4; macOS: clea
 cl-stack-code -p "fix the failing test" --output-format stream-json --permission-mode acceptEdits
 ```
 
+0.21.2:
+- Tests: a child Lisp (pty, `--rpc`, `--acp`, the compile check) loads cl-repo's `CL_REPO_IMAGE_SETUP` file (cl-repository#527) for the registry and the fasl root; it no longer copies the output translations, which named `CL-REPO-FASL-KEY` (#118).
+
 0.21.1:
 - revision-backend-git 0.5.2 and revision-backend-jj 0.3.4: load with cl-stack-pathlib 0.20 (revision-backend-git#15, revision-backend-jj#14).
 - Tests: the in-process MCP env carries `:content-type` and a Host header, which mcp-backend-streamable-http 0.6.0 checks (415 / 403 without them) (#117).
