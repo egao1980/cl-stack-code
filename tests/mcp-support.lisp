@@ -193,26 +193,37 @@ too long\")."
          (slash (position #\/ s :start (+ start 3))))
     (if slash (subseq s slash (or (position #\? s :start slash) (length s))) "/")))
 
+(defun %url-authority (url)
+  "The host[:port] of URL, as an HTTP/1.1 client sends it in Host."
+  (let* ((s (princ-to-string url))
+         (start (+ 3 (or (search "://" s) -3)))
+         (end (or (position-if (lambda (c) (member c '(#\/ #\? #\#))) s :start start) (length s))))
+    (subseq s start end)))
+
 (defmethod http-protocol:send ((backend loopback-http-backend) client request &key)
   (declare (ignore client))
   (let* ((headers (%header-alist (http-protocol:http-request-headers request)))
+         (url (http-protocol:http-request-url request))
          (header-table (let ((h (make-hash-table :test 'equal)))
-                         (loop for (k . v) in headers do (setf (gethash k h) v)) h))
+                         (loop for (k . v) in headers do (setf (gethash k h) v))
+                         ;; mcp-backend-streamable-http 0.6.0 checks Host (403 without it)
+                         (unless (gethash "host" h) (setf (gethash "host" h) (%url-authority url)))
+                         h))
          (content (http-protocol:http-request-content request))
          (body (if (stringp content)
                    content
                    (babel:octets-to-string (coerce content '(vector (unsigned-byte 8)))
                                            :encoding :utf-8)))
-         (path (%url-path (http-protocol:http-request-url request))))
+         (path (%url-path url)))
     (push (list (http-protocol:http-request-method request) path headers body)
           (loopback-requests backend))
     (destructuring-bind (status plist parts)
         (funcall (loopback-app backend)
+                 ;; :content-type as Clack puts it in the env (415 without it)
                  (list :request-method (http-protocol:http-request-method request)
                        :path-info path :server-name "mcp.test" :server-port 80
-                       :headers header-table ;; mcp-backend-streamable-http 0.6.0: Content-Type as Clack puts it in the env
-                       :content-type
-                       (gethash "content-type" header-table)
+                       :headers header-table
+                       :content-type (gethash "content-type" header-table)
                        :raw-body body))
       (let ((h (make-hash-table :test 'equal)))
         (loop for (k v) on plist by #'cddr do (setf (gethash (string-downcase (string k)) h) v))
@@ -238,7 +249,8 @@ too long\")."
 
 (defun make-loopback-backend (&optional (server (fake-http-mcp-server)))
   (make-instance 'loopback-http-backend
-                 :app (mcp-backend-streamable-http:make-mcp-app server :path "/mcp")))
+                 :app (mcp-backend-streamable-http:make-mcp-app server :path "/mcp"
+                                                                       :allowed-hosts '("mcp.test"))))
 
 (defun loopback-header (backend name)
   "The value of header NAME in the last request BACKEND saw."
