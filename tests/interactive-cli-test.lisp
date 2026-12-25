@@ -112,37 +112,39 @@ that compiles the systems has the room its parent was given (#18)."
   #+sbcl (format nil "~dMB" (floor (sb-ext:dynamic-space-size) (* 1024 1024)))
   #-sbcl (error "the child images are started with SBCL only"))
 
-(defun %output-translations-form ()
-  "A form giving a child this image's fasl root, or NIL when this image kept
-ASDF's default. cl-repo's test image compiles into its own root
-(~/.cache/common-lisp/cl-repo/<impl>/); a child on the default root found no
-fasls and compiled every system again: 90 s on Linux CI, past the pty test's
-300 s on the shared macOS runner (#83)."
-  (let ((parameter asdf::*output-translations-parameter*))
-    (when parameter
-      (with-standard-io-syntax
-        (let ((*print-readably* nil))
-          (format nil "(asdf:initialize-output-translations '~s)" parameter))))))
+(defun %image-setup-file ()
+  "The setup file cl-repo names in CL_REPO_IMAGE_SETUP (cl-repository#527): ASDF,
+the fasl root and its lock, the source registry, the own copies. NIL outside
+cl-repo, or when the file is gone."
+  (let ((name (uiop:getenv "CL_REPO_IMAGE_SETUP")))
+    (and name (plusp (length name))
+         (probe-file (uiop:parse-native-namestring name)))))
 
 (defun %child-asdf-forms (config)
   "The --eval forms that give a child SBCL this image's ASDF and systems: load
 ASDF, then load a setup file written beside CONFIG (a test project's config
-directory) with a source registry of the loaded systems' directories (for
-anything not loaded here), the exact .asd files of the loaded ones, which
-come first, and this image's fasl root (%OUTPUT-TRANSLATIONS-FORM). A file, not --eval: the forms run to tens of kilobytes, past the
-Windows command-line limit (32767 characters)."
+directory). Under cl-repo it loads the image's own setup file
+(%IMAGE-SETUP-FILE: same registry, same fasl root, so the child compiles
+nothing again, #83, #118); elsewhere it sets a source registry of the loaded
+systems' directories. Then the exact .asd files of the loaded systems come
+first (%PIN-LOADED-SYSTEMS-FORM). A file, not --eval: the forms run to tens of
+kilobytes, past the Windows command-line limit (32767 characters)."
   (let ((file (uiop:merge-pathnames*
                "child-asdf.lisp"
                (uiop:pathname-parent-directory-pathname
-                (uiop:ensure-directory-pathname config)))))
+                (uiop:ensure-directory-pathname config))))
+        (setup (%image-setup-file)))
     (with-open-file (s file :direction :output :if-exists :supersede
                             :if-does-not-exist :create :external-format :utf-8)
-      (write-line (format nil "(uiop:symbol-call :asdf :initialize-source-registry '~s)"
-                          (%registry-form))
-                  s)
-      (write-line (%pin-loaded-systems-form) s)
-      (let ((translations (%output-translations-form)))
-        (when translations (write-line translations s))))
+      (if setup
+          ;; Its output must not reach a child whose stdout is the protocol.
+          (write-line (format nil "(let ((*standard-output* *error-output*)) (load (uiop:parse-native-namestring ~s) :external-format :utf-8))"
+                              (uiop:native-namestring setup))
+                      s)
+          (write-line (format nil "(uiop:symbol-call :asdf :initialize-source-registry '~s)"
+                              (%registry-form))
+                      s))
+      (write-line (%pin-loaded-systems-form) s))
     (list (%asdf-load-form)
           (format nil "(load (uiop:parse-native-namestring ~s) :external-format :utf-8)"
                   (uiop:native-namestring file)))))
