@@ -212,8 +212,7 @@ too long\")."
          (content (http-protocol:http-request-content request))
          (body (if (stringp content)
                    content
-                   (babel:octets-to-string (coerce content '(vector (unsigned-byte 8)))
-                                           :encoding :utf-8)))
+                   (encoding-protocol:decode-octets (or content #()) :encoding :utf-8)))
          (path (%url-path url)))
     (push (list (http-protocol:http-request-method request) path headers body)
           (loopback-requests backend))

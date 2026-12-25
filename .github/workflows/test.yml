@@ -31,3 +31,4 @@ jobs:
     uses: egao1980/cl-repository/.github/workflows/test-system.yml@main
     with:
       system: cl-stack-code/vllm-cpp
+      sbcl-dynamic-space-mb: 8192

@@ -10,6 +10,10 @@ Version **0.15.0** (the built binary does TLS: cl-stack-ssl 3.5.9.4; macOS: clea
 cl-stack-code -p "fix the failing test" --output-format stream-json --permission-mode acceptEdits
 ```
 
+0.21.3:
+- tui-protocol 0.4.0 shows control characters as U+FFFD in `draw-text`, so `display-text` no longer replaces them (#107). It still expands tabs and drops a CR before LF, since lines are measured and wrapped before they are drawn (#116).
+- Tests: `encoding-protocol` decodes the MCP loopback body (#112); the Swank test image asks for the swank backend as lisp-mcp now defaults to Slynk (#109); supervisor test state directories are deleted once, naming any Windows holder on failure (#108).
+
 0.21.2:
 - Tests: a child Lisp (pty, `--rpc`, `--acp`, the compile check) loads cl-repo's `CL_REPO_IMAGE_SETUP` file (cl-repository#527) for the registry and the fasl root; it no longer copies the output translations, which named `CL-REPO-FASL-KEY` (#118).
 

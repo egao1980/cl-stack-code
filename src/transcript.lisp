@@ -70,8 +70,9 @@
 ;;;               N = (length INPUT), INPUT the plan changes), then each line
 ;;;               of (MD:RENDER-DIFF-LINES text (- WIDTH 2)) after "  "
 ;;; Styles are free; tests compare W:RUNS-STRING of each line. Every text
-;;; goes through DISPLAY-TEXT first (#56): tabs expanded, other control
-;;; characters shown as U+FFFD. APPROVAL-MESSAGE's text does too.
+;;; goes through DISPLAY-TEXT first (#56, #116): tabs expanded, a CR before LF
+;;; dropped. APPROVAL-MESSAGE's text does too. The other control characters
+;;; are left to TUI-PROTOCOL:DRAW-TEXT, which shows them as U+FFFD (#107).
 
 (defstruct (entry (:constructor make-entry
                                 (&key kind text id name input status result error-p)))
@@ -290,24 +291,21 @@ buffer). Never signals."
           (format nil "~a~{~%~a~}~:[~;~%… +~d more lines~]"
                   summary shown (plusp more) more)))))
 
-;;; #56: text the terminal would not show as it is laid out. A tab moves the
-;;; terminal's cursor to the next tab stop, but the canvas counts it as one
-;;; cell, so the rest of the row lands to the right of where the renderer
-;;; thinks it is, and later frames leave those characters behind.
+;;; #116: layout the canvas cannot do for us. TUI-PROTOCOL:DRAW-TEXT expands a
+;;; tab to the next tab stop and shows the other controls as U+FFFD (#107), but
+;;; W:WRAP-RUNS and W:TRUNCATE-RUNS measure a tab as TP:STRING-WIDTH does, so a
+;;; tab-indented line would wrap as if it fits and then be clipped. Tabs are
+;;; expanded here, before the text is measured. A CR before LF is a line ending,
+;;; not a control character to show.
 
 (defconstant +tab-width+ 8)
 
-(defun %unsafe-char-p (char)
-  (let ((code (char-code char)))
-    (and (/= code 10)
-         (or (< code 32) (<= 127 code 159)))))
-
 (defun display-text (text)
-  "TEXT safe to lay out on the canvas: a tab → spaces up to the next multiple
-of +TAB-WIDTH+ columns (counted from the line start), a CR before LF dropped,
-any other control character (C0 but LF, DEL, C1) → U+FFFD. TEXT itself
-when it has none."
-  (if (not (find-if #'%unsafe-char-p text))
+  "TEXT ready to measure and wrap: a tab → spaces up to the next multiple of
++TAB-WIDTH+ columns (counted from the line start), a CR before LF dropped.
+Other control characters stay: TUI-PROTOCOL:DRAW-TEXT shows them as U+FFFD.
+TEXT itself when it has neither."
+  (if (not (find-if (lambda (c) (or (char= c #\Tab) (char= c #\Return))) text))
       text
       (with-output-to-string (out)
         (let ((column 0) (n (length text)))
@@ -320,8 +318,6 @@ when it has none."
                        (dotimes (k pad) (write-char #\Space out))
                        (incf column pad)))
                     ((and (char= c #\Return) (< (1+ i) n) (char= (char text (1+ i)) #\Newline)))
-                    ((%unsafe-char-p c)
-                     (write-char (code-char #xFFFD) out) (incf column))
                     (t (write-char c out)
                        (incf column (terminal-protocol:char-width c))))))))))
 

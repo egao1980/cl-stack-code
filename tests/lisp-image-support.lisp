@@ -50,7 +50,7 @@ with lisp-mcp/agent's IMAGE-EVENT-TURN-P)."
          (server (lt:make-lisp-tools :root root :image-events nil)))
     (unwind-protect
          (progn
-           (lt:call-lisp-tool server "repl-spawn" "{}")
+           (lt:call-lisp-tool server "repl-spawn" (json-args "backend" "swank"))
            (let* ((r (lt:call-lisp-tool server "repl-eval"
                                         (json-args "code" "(swank:create-server :port 0 :dont-close t)")))
                   (port (parse-integer r :start (+ 3 (search "=> " r)) :junk-allowed t)))
