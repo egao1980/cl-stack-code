@@ -10,6 +10,10 @@ Version **0.15.0** (the built binary does TLS: cl-stack-ssl 3.5.9.4; macOS: clea
 cl-stack-code -p "fix the failing test" --output-format stream-json --permission-mode acceptEdits
 ```
 
+0.21.1:
+- revision-backend-git 0.5.2 and revision-backend-jj 0.3.4: load with cl-stack-pathlib 0.20 (revision-backend-git#15, revision-backend-jj#14).
+- Tests: the in-process MCP env carries `:content-type` and a Host header, which mcp-backend-streamable-http 0.6.0 checks (415 / 403 without them) (#117).
+
 0.21.0:
 - lisp-mcp 0.12.0. Session resources are renamed: `python:eval` is now `session:python:eval`, `<language>:load:<name>` is `session:<language>:load:<name>` (lisp-mcp#48). Rewrite rules such as `repl-eval(python:eval)` to `repl-eval(session:python:eval)`. A Lisp scan resource such as `lisp:calls x:eval` can no longer match a session rule.
 - `repl-connect` to a Python, PowerShell or Node.js session is `image:<backend>:<host>:<port>` (or `image:<backend>:<url>`), so plan, preview, observe mode and a deny rule on `bash` refuse it like a spawn (lisp-mcp#47).
