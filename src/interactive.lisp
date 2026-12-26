@@ -397,6 +397,7 @@ for feedback.")
    (busy :initform nil :accessor state-busy-p
          :documentation "True from a :run effect until the turn ends (also
 while approvals wait).")
+   (interrupt-requested :initform nil :accessor %state-interrupt-requested)
    (queue :initform '() :accessor state-queue
           :documentation "Messages submitted while busy, oldest first.")
    (pending :initform '() :accessor %state-pending
@@ -717,6 +718,11 @@ whose AGENT-INVOCATION-STATUS is still :proposed."
   '())
 
 (defun %on-turn-end (state reason pending message)
+  ;; A completion can be in flight when the UI requests cancellation.
+  ;; Keep queued input local even if the backend already finished.
+  (when (and (shiftf (%state-interrupt-requested state) nil)
+             (member reason '(:stop :max-steps)))
+    (setf reason :canceled))
   (ecase reason
     (:approval
      (setf (%state-pending state) (copy-list pending)
@@ -778,7 +784,9 @@ whose AGENT-INVOCATION-STATUS is still :proposed."
                                 ((state-plan-document-prompt state) (%plan-doc-event state event))
                                 ((state-plan-prompt state) (%plan-event state event))
                                 ((state-rewind-prompt state) (%rewind-event state event))
-                                ((state-busy-p state) (list (list :cancel)))
+                                ((state-busy-p state)
+                                 (setf (%state-interrupt-requested state) t)
+                                 (list (list :cancel)))
                                 (t '())))
               (:quit (%quit-effects state))
               (:part (setf (state-retry state) nil)
