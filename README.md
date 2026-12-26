@@ -10,6 +10,10 @@ Version **0.15.0** (the built binary does TLS: cl-stack-ssl 3.5.9.4; macOS: clea
 cl-stack-code -p "fix the failing test" --output-format stream-json --permission-mode acceptEdits
 ```
 
+0.21.5
+- ACP file tools read and edit the editor buffer when the client provides file access (#115).
+- Escape restores queued input even when the active turn finishes before cancellation reaches it (#123).
+
 0.21.4:
 - A deny rule that may apply to a call is no longer passed in silence (ai-agent-protocol 0.29.0, ai-agent-protocol#118). `bash` cannot name what `sh -c 'rm x'` runs, so with `bash(program:rm)` in `deny` that call asks, even under `"bash"` in `allow`. The question names the rule: in the dialog, in `approval_request` (`"reason"`), in the ACP request title.
 - Nobody to ask: `-p` refuses the call and tells the model why. `bypassPermissions` does not approve such a call either: `-p` refuses, the TUI, the SDK, `--rpc` and `--acp` ask.

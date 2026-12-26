@@ -355,6 +355,19 @@ beta
         (ok (wait-for* tui (lambda () (equal "two" (w:text-input-value (code-program-input program))))))
         (ok (= 1 (length (scripted-requests backend))) "the queued message was not sent")))))
 
+(deftest interrupt-before-normal-completion-restores-input
+  (dolist (reason '(:stop :max-steps))
+    (let ((state (make-interactive-state)))
+      (interactive-update state '(:submit "one"))
+      (interactive-update state '(:submit "two"))
+      (ok (equal '((:cancel)) (nth-value 1 (interactive-update state '(:interrupt)))))
+      (ok (equal '((:restore-input "two"))
+                 (nth-value 1 (interactive-update state (list :turn-end :reason reason)))))
+      (interactive-update state '(:submit "three"))
+      (interactive-update state '(:submit "four"))
+      (ok (equal '((:run "four"))
+                 (nth-value 1 (interactive-update state '(:turn-end :reason :stop))))))))
+
 ;;; Input.
 
 (deftest program-mention-completion

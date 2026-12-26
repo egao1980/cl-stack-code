@@ -255,6 +255,37 @@ written through the ACP client (fs/*)."))
                                   bytes))
         pn)))
 
+(defmethod fs:fs-open-beneath ((fs client-filesystem) root relative)
+  (if (not (%cfs-read-p fs))
+      (call-next-method)
+      (multiple-value-bind (stat resolved) (fs:fs-stat-beneath fs root relative)
+        (let ((pn (fs:fs-join fs root resolved)))
+          (unless (eq :file (fs:file-stat-kind stat))
+            (error 'fs:path-error :filesystem fs :path pn :message "expected a regular file"))
+          (values (buffer-protocol:make-octet-input-stream (%client-octets fs pn))
+                  resolved)))))
+
+(defmethod fs:fs-write-atomic-beneath ((fs client-filesystem) root relative bytes
+                                       &key expected-hash mode check)
+  (if (not (%cfs-write-p fs))
+      (call-next-method)
+      ;; Let pathlib validate the walk, including missing parents. Leave its
+      ;; CHECK before it creates anything or enters the local CAS lock.
+      (let* ((resolved
+               (block target
+                 (call-next-method fs root relative bytes :mode mode
+                                                          :check (lambda (name) (return-from target name)))))
+             (pn (fs:fs-join fs root resolved))
+             (stat (handler-case (fs:fs-stat-beneath fs root relative)
+                     (fs:path-not-found () nil))))
+        (when (and stat (not (eq :file (fs:file-stat-kind stat))))
+          (error 'fs:path-error :filesystem fs :path pn :message "expected a regular file"))
+        (when check (funcall check resolved))
+        (multiple-value-bind (path hash written-p)
+            (fs:fs-write-atomic fs pn bytes :expected-hash expected-hash :mode mode)
+          (declare (ignore path))
+          (values hash written-p resolved)))))
+
 ;;; The client's terminal.
 
 (defclass client-terminal-shell (tools:shell-tools)
