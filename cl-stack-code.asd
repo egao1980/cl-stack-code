@@ -23,8 +23,9 @@
                (:version "cli-backend-clingon" "0.2.0")
                "json-protocol"
                "json-backend-jzon"
+               (:version "buffer-protocol" "0.4.0")
                ;; 0.20.1: fs-chmod for plan files (#24)
-               (:version "cl-stack-pathlib" "0.11.0")
+               (:version "cl-stack-pathlib" "0.26.0")
                (:version "diff-protocol" "0.3.0")
                (:version "revision-protocol" "0.4.0")
                (:version "revision-backend-git" "0.5.2")
