@@ -199,3 +199,19 @@
         (ok (null (events-of events "approval_request")) "a deny rule asks nothing")
         (ok (equal "denied" (event-value result "permission_denials" 0 "reason")))
         (ok (null (read-file project "b.txt")))))))
+
+(deftest client-approval-bypass-asks-about-a-possible-ban
+  (unless (uiop:os-windows-p)
+    (with-project (project config)
+        '((".cl-stack-code/settings.json" "{\"permissions\": {\"deny\": [\"bash(program:rm)\"]}}")
+          ("x.txt" "keep"))
+      (with-test-client (client backend events project config
+                                :steps (list (bash-step "sh -c 'rm x.txt'") "Done."))
+        (let* ((s (client-new-session client :permission-mode :bypass-permissions))
+               (turn (client-turn s "remove it"))
+               (req (first (pending-now s))))
+          (ok req "the run waits")
+          (ok (has "program:rm" (event-value req "reason")))
+          (client-respond-approval s (event-value req "id") :reject)
+          (client-wait turn :timeout 30)
+          (ok (equal "keep" (read-file project "x.txt"))))))))

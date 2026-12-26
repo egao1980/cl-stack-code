@@ -1511,6 +1511,11 @@ caller's planSaveDirectory (else +DEFAULT-PLAN-SAVE-DIRECTORY+)."
   (declare (ignore name arguments context))
   nil)
 
+(defmethod agent:tool-permission-resources ((source plan-tools) name arguments &key context)
+  "Its own name: a plan tool touches the session's plan only."
+  (declare (ignore arguments context))
+  (list name))
+
 (defmethod agent:invoke-tool-async ((source plan-tools) name arguments
                                     &key context callback error-callback)
   (let ((handler (and (agent:tool-executable-p source name)

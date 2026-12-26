@@ -192,6 +192,20 @@
       (ok (equal "denied" (jget (result-named out "bash") "status")))
       (ok (equal "keep" (read-file project "x.txt"))))))
 
+(deftest tools-bypass-does-not-approve-a-possible-ban
+  ;; bash cannot name what sh -c runs: the deny on rm may apply, nobody can say.
+  (with-project (project config) '(("x.txt" "keep"))
+    (unless (uiop:os-windows-p)
+      (dolist (flags '(("--permission-mode" "bypassPermissions") ("--allowed-tools" "bash")))
+        (let* ((out (nth-value 1 (apply #'streamed project config
+                                        (list (bash-step "sh -c 'rm x.txt'") "ok")
+                                        "--disallowed-tools" "bash(program:rm)" flags)))
+               (result (result-named out "bash")))
+          (ok (equal "denied" (jget result "status")))
+          (ok (has "program:rm" (jget result "content")) "names the ban")
+          (ok (has "cannot tell" (jget result "content")))
+          (ok (equal "keep" (read-file project "x.txt"))))))))
+
 (deftest tools-preview-mode
   ;; H5a: preview mode (H5a plan mode, 0.15.0) writes into the area, never the project.
   (with-project (project config) '(("a.txt" "alpha"))

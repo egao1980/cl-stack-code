@@ -204,11 +204,12 @@
 ;;;
 ;;; Approvals
 ;;;   No handler answers AGENT-APPROVAL-REQUIRED (bypassPermissions approves
-;;;   every ask, as in -p), so an ask pauses the run (:approval). For each
+;;;   every ask but one that names a deny rule that may apply, as in -p), so
+;;;   an ask pauses the run (:approval). For each
 ;;;   :proposed invocation, in order, one event
 ;;;     {"type":"approval_request","session_id","step","id","name","input",
 ;;;      "summary" (TOOL-CALL-SUMMARY),"preview" (TOOL-CALL-PREVIEW on the
-;;;      tool root, or null)}
+;;;      tool root, or null),"reason" (only when a deny rule may apply)}
 ;;;   is delivered, then ON-APPROVAL is called with it. Its value answers at
 ;;;   once: :ONCE, :ALWAYS, :REJECT, (:REJECT FEEDBACK), :REJECT-ALL. NIL
 ;;;   leaves the call waiting; CLIENT-PENDING-APPROVALS lists the requests
@@ -485,8 +486,9 @@ posted steering, committed turns, the current CODE-TURN, closed flag."))
                        ;; the run pauses and the caller answers.
                        (let ((session (%session-of-run client (agent:agent-error-run c))))
                          (when (and session
-                                    (eq :bypass-permissions
-                                        (%s-mode (%session-state session))))
+                                    (%approves-unasked-p
+                                     (%s-mode (%session-state session))
+                                     (agent:agent-approval-required-invocation c)))
                            (agent:invoke-approve c)))))
                    (warning
                      (lambda (w)
@@ -1783,15 +1785,18 @@ requests waiting are withdrawn first (approval_resolved \"interrupt\")."
                (id (agent:agent-invocation-id inv))
                (name (agent:agent-invocation-name inv))
                (input (%tool-input (agent:agent-invocation-arguments inv)))
-               (request (%emit-event report "approval_request"
-                                     "step" (gethash id (%report-call-steps report)
-                                                     (%report-step report))
-                                     "id" id
-                                     "name" name
-                                     "input" input
-                                     "summary" (tool-call-summary name input)
-                                     "preview" (or (tool-call-preview (%tool-root st) name input)
-                                                   :null))))
+               (request (apply #'%emit-event report "approval_request"
+                               "step" (gethash id (%report-call-steps report)
+                                               (%report-step report))
+                               "id" id
+                               "name" name
+                               "input" input
+                               "summary" (tool-call-summary name input)
+                               "preview" (or (tool-call-preview (%tool-root st) name input)
+                                             :null)
+                               ;; 0.21.4: a deny rule that may apply
+                               (let ((reason (agent:agent-invocation-ask-reason inv)))
+                                 (and reason (list "reason" reason))))))
           (setf (%s-pending st) (append (%s-pending st) (list (cons inv request))))
           (let ((f (%client-on-approval client)))
             (when f

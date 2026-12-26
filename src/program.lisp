@@ -659,7 +659,8 @@ in it becomes an :error message."
                    (agent:agent-approval-required
                      (lambda (c)
                        ;; Only bypassPermissions answers; otherwise the run pauses.
-                       (when (eq (%cp-mode program) :bypass-permissions)
+                       (when (%approves-unasked-p (%cp-mode program)
+                                                  (agent:agent-approval-required-invocation c))
                          (agent:invoke-approve c))))
                    (warning
                      (lambda (w)

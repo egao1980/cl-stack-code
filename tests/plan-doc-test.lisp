@@ -435,6 +435,12 @@ only
         (ok (equal '("update_plan") (mapcar #'llm:llm-tool-name (a:list-agent-tools executing))))
         (ok (not (a:tool-needs-approval-p executing "update_plan" "{}")))))))
 
+(deftest plan-doc-tools-report-their-own-name
+  (with-project (project config) '()
+    (ok (equal '("propose_plan")
+               (a:tool-permission-resources (make-plan-tools (fresh-plan-doc project config))
+                                            "propose_plan" "{}")))))
+
 ;;; Settings.
 
 (deftest plan-doc-settings
