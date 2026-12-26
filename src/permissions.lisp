@@ -170,6 +170,13 @@ src/plans.lisp)."
        (eq :plan (settings-permission-mode settings))
        (plan-mode-permission-policy)))
 
+(defun %approves-unasked-p (mode invocation)
+  "True when permission MODE answers INVOCATION's ask without a person:
+bypassPermissions. Never when a deny rule may apply to it (0.21.4): the tool
+cannot tell, and nobody looked."
+  (and (eq mode :bypass-permissions)
+       (not (agent:agent-invocation-possible-deny invocation))))
+
 (defun hidden-tool-names (settings names)
   "The members of NAMES (in order) that a deny rule with resource \"*\" in
 SETTINGS matches; they are not offered to the model."

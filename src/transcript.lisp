@@ -281,7 +281,10 @@ buffer). Never signals."
   "→ the approval dialog message for INVOCATION (an AGENT-INVOCATION)."
   (let* ((name (agent:agent-invocation-name invocation))
          (args (agent:agent-invocation-arguments invocation))
-         (summary (display-text (tool-call-summary name args)))
+         (summary (format nil "~a~@[~%~a.~]"
+                          (display-text (tool-call-summary name args))
+                          (let ((reason (agent:agent-invocation-ask-reason invocation)))
+                            (and reason (display-text reason)))))
          (diff (let ((d (tool-call-preview root name args))) (and d (display-text d)))))
     (if (null diff)
         summary

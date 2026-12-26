@@ -1161,6 +1161,18 @@ config order, combined, without the names a deny \"*\" rule hides."))
                                      (when error-callback (apply error-callback values)))
                    keys))))))
 
+(defmethod agent:tool-permission-resources ((source %mcp-manager-source) name arguments
+                                            &key context)
+  "The tool's name, and \"*\": what the server touches is not known here, so a deny
+rule on a specific resource asks (0.21.4)."
+  (declare (ignore arguments context))
+  (list name "*"))
+
+(defmethod agent:tool-permission-always-resources ((source %mcp-manager-source) name arguments
+                                                   &key context)
+  (declare (ignore name arguments context))
+  (list "*"))
+
 (defun %mcp-connection-of-tool (manager name)
   "The connection whose prefix NAME (an offered MCP tool name) carries, or NIL."
   (find-if (lambda (c) (uiop:string-prefix-p (%mcp-prefix (mcp-connection-name c)) name))

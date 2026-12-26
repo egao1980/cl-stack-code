@@ -10,6 +10,11 @@ Version **0.15.0** (the built binary does TLS: cl-stack-ssl 3.5.9.4; macOS: clea
 cl-stack-code -p "fix the failing test" --output-format stream-json --permission-mode acceptEdits
 ```
 
+0.21.4:
+- A deny rule that may apply to a call is no longer passed in silence (ai-agent-protocol 0.29.0, ai-agent-protocol#118). `bash` cannot name what `sh -c 'rm x'` runs, so with `bash(program:rm)` in `deny` that call asks, even under `"bash"` in `allow`. The question names the rule: in the dialog, in `approval_request` (`"reason"`), in the ACP request title.
+- Nobody to ask: `-p` refuses the call and tells the model why. `bypassPermissions` does not approve such a call either: `-p` refuses, the TUI, the SDK, `--rpc` and `--acp` ask.
+- A deny rule on a specific resource of an MCP tool (`mcp__fs__read(secret/*)`) asks on each call of the tool; it had no effect before. The plan tools report their own name.
+
 0.21.3:
 - tui-protocol 0.4.0 shows control characters as U+FFFD in `draw-text`, so `display-text` no longer replaces them (#107). It still expands tabs and drops a CR before LF, since lines are measured and wrapped before they are drawn (#116).
 - Tests: `encoding-protocol` decodes the MCP loopback body (#112); the Swank test image asks for the swank backend as lisp-mcp now defaults to Slynk (#109); supervisor test state directories are deleted once, naming any Windows holder on failure (#108).
@@ -99,7 +104,7 @@ Security notes. Please read them before you allow anything:
   - `"repl-eval(session:python:eval)"` allows Python code; `"*(session:shell:eval)"` in `deny` refuses shell code from every tool
   - the resources are `session:python:eval`, `session:javascript:eval`, `session:shell:eval`, `session:powershell:eval`, `session:<language>:load:<name>` for `repl-load-system`, `image:spawn:<backend>` for `repl-spawn`, and `image:<backend>:<host>:<port>` (or `image:<backend>:<url>`) for `repl-connect` to such a session; a Swank or Slynk attach is `image:<host>:<port>`
   - `"repl-eval"` alone allows code on every session, Lisp or other
-- `bypassPermissions` approves these calls, as it approves `bash`.
+- `bypassPermissions` approves these calls, as it approves `bash` (not a call that a deny rule may apply to, 0.21.4).
 - Plan mode and preview mode refuse a session that is not Lisp: the run does not start (exit 2). If you switch to one of them later in the interactive mode, the session tools are not offered there; the SDK, `--rpc` and `--acp` refuse the switch.
 - A deny rule on the whole `bash` tool (`"bash"`) also denies code, loads and spawns on these sessions, in every mode, and such a session does not start. A rule on some commands (`"bash(rm *)"`) does not reach session code: the code is not a command line that the rule could match. It still asks unless you allow it.
 - The agent can start a session itself with `repl-spawn` when any session is on. The same rules apply to it.

@@ -276,6 +276,22 @@ beta
       (ok (wait-screen tui "Wrote."))
       (ok (equal "b" (read-file project "b.txt"))))))
 
+(deftest program-bypass-permissions-asks-about-a-possible-ban
+  (unless (uiop:os-windows-p)
+    (with-project (project config) '(("x.txt" "keep"))
+      (with-code-tui (tui program backend
+                          :argv '("--permission-mode" "bypassPermissions"
+                                  "--disallowed-tools" "bash(program:rm)")
+                          :steps (list (bash-step "sh -c 'rm x.txt'") "Done."))
+          (project config)
+        (send-line tui "remove it")
+        (ok (wait-screen tui "Allow once"))
+        (ok (on-screen tui "program:rm") "the dialog names the ban")
+        (ok (equal "keep" (read-file project "x.txt")))
+        (h:tui-type tui "1")
+        (ok (wait-screen tui "Done."))
+        (ok (null (read-file project "x.txt"))) ))))
+
 ;;; Turn control.
 
 (deftest program-escape-interrupts

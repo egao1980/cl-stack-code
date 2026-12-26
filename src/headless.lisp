@@ -446,7 +446,7 @@ was refused already and when the run stops."
          (row (1+ (%report-refusals-in-a-row report)))
          (limit (%report-refusal-limit report)))
     (with-output-to-string (s)
-      (write-string +headless-denial-feedback+ s)
+      (format s "~a~@[~%~a.~]" +headless-denial-feedback+ (agent:agent-invocation-ask-reason inv))
       (if forms
           (format s "~%Allowed ~a calls in this project (* matches anything): ~{~a~^; ~}. ~
 Use one of these forms instead."
@@ -927,15 +927,13 @@ the feedback naming what ALLOW-RULES (the settings' allows) allow (#84).
                       (lambda (notice) (%plan-stderr-line error-output "~a" notice))))
                    (agent:agent-approval-required
                      (lambda (c)
-                       (if (or (eq mode :bypass-permissions)
-                               (%test-plan-call-p test-plan-policy
-                                                  (agent:agent-approval-required-invocation c)))
-                           (agent:invoke-approve c)
-                           (agent:invoke-deny c (%headless-refusal-feedback
-                                                report
-                                                (agent:agent-approval-required-invocation c)
-                                                allow-rules)
-                                              :by :unattended))))
+                       (let ((inv (agent:agent-approval-required-invocation c)))
+                         (if (or (%approves-unasked-p mode inv)
+                                 (and (not (agent:agent-invocation-possible-deny inv))
+                                      (%test-plan-call-p test-plan-policy inv)))
+                             (agent:invoke-approve c)
+                             (agent:invoke-deny c (%headless-refusal-feedback report inv allow-rules)
+                                                :by :unattended)))))
                    #+sbcl
                    (sb-sys:interactive-interrupt
                      (lambda (c)

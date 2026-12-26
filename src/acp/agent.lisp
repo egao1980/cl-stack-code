@@ -624,7 +624,8 @@ Calls a previous answer resolved already (:always, :reject-all) ask nothing."
              (locations (tool-call-locations input (code:code-session-cwd session)))
              (tool-call (acp:make-acp 'acp:tool-call-update
                                       :tool-call-id id
-                                      :title (code:tool-call-summary name input)
+                                      :title (format nil "~a~@[ (~a)~]" (code:tool-call-summary name input)
+                                                     (code:event-value event "reason"))
                                       :kind (tool-kind name)
                                       :status "pending"
                                       :raw-input input
