@@ -49,7 +49,7 @@
 ;;;     (integer), "reason" ("rate_limit" "overloaded" "transient"
 ;;;     "context_overflow" "output_truncated"), "status" (or null),
 ;;;     "retry_after_ms" (or null), "error" (the condition's text, through
-;;;     REDACT-SECRETS)} — from the loop's :retry event, before the wait.
+;;;     REDACT-KNOWN-SECRETS)} — from the loop's :retry event, before the wait.
 ;;;   COMPACT-EVENT-OBJECT plist → {"subtype":"compact", "reason"
 ;;;     ("threshold" "overflow" "manual"), "turns_before", "turns_after",
 ;;;     "tokens_before" (or null), "context_window"}.
@@ -384,8 +384,9 @@ designator the window is looked up for."
           "status" (%or-null (getf plist :status))
           "retry_after_ms" (%ms (getf plist :retry-after))
           "error" (if c
-                      (redact-secrets (let ((*print-pretty* nil)) (princ-to-string c))
-                                      (or secrets (getf plist :secrets)))
+                      (redaction-protocol:redact-known-secrets
+                       (let ((*print-pretty* nil)) (princ-to-string c))
+                       (or secrets (getf plist :secrets)))
                       :null))))
 
 (defun %compact-event-keys (plist)

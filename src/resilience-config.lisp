@@ -103,11 +103,10 @@
 ;;;      tokens) even after compacting: …; start a new session (/clear),
 ;;;      /compact with instructions, or set contextWindow"
 ;;;   The key hint names the provider's key variable (+PROVIDER-KEY-VARIABLES+).
-;;;   REDACT-SECRETS text secrets → TEXT with each secret (strings of 8+
-;;;   characters, from the effective env values of +PROVIDER-KEY-VARIABLES+)
-;;;   replaced by "[redacted]", and so is any 8+ character prefix of one
-;;;   that appears (providers echo "sk-ant-api03-ab…"). Every model-failure
-;;;   message passes through it.
+;;;   The key values (from the effective env values of
+;;;   +PROVIDER-KEY-VARIABLES+) are taken out of every model-failure message
+;;;   by REDACTION-PROTOCOL:REDACT-KNOWN-SECRETS, also where a provider
+;;;   echoes a cut one ("sk-ant-api03-ab...") or an escaped one.
 ;;;
 ;;; EXIT CODES. 0 success; 1 the run failed (also MODEL-CONTEXT-LENGTH-
 ;;;   EXCEEDED and MODEL-HTTP-ERROR); 2 usage / configuration; **3** the
@@ -153,8 +152,7 @@
           model-output-truncated model-output-truncated-tool-use-ids
           model-output-truncated-max-tokens
           turn-timeout turn-timeout-ms turn-timeout-source
-          classify-model-failure model-failure-message redact-secrets
-          +provider-key-variables+ +model-error-subtypes+
+          classify-model-failure model-failure-message +provider-key-variables+ +model-error-subtypes+
           +exit-model-failure+ +exit-turn-timeout+
           retry-after-compaction abort-turn
           apply-request-timeout))
@@ -501,7 +499,7 @@ exit 2). → T."
 (defun classify-model-failure (condition &key provider url model attempts secrets)
   "→ the MODEL-ERROR (not signalled) for the run failure CONDITION, or NIL
 when it is no model failure (see the header). SECRETS (strings): the message
-is computed now and passed through REDACT-SECRETS."
+is computed now and passed through REDACTION-PROTOCOL:REDACT-KNOWN-SECRETS."
   (let ((cause (if (typep condition 'agent:agent-generate-error)
                    (agent:agent-generate-error-cause condition)
                    condition)))
@@ -535,7 +533,8 @@ is computed now and passed through REDACT-SECRETS."
                          (apply #'make-condition 'model-transport-error :kind kind common)))))))
         (if (and classified secrets)
             (apply #'make-condition (type-of classified)
-                   :message (redact-secrets (model-failure-message classified) secrets)
+                   :message (redaction-protocol:redact-known-secrets
+                             (model-failure-message classified) secrets)
                    (append (typecase classified
                              (model-rate-limited
                               (list :retry-after (model-rate-limited-retry-after classified)))
@@ -611,25 +610,6 @@ key variable, not its value."
       (model-http-error
        (format nil "~a refused the request~@[ for model ~a~]~a: ~a" where model http text))
       (t (format nil "~a failed~@[ for model ~a~]~a: ~a" where model after text)))))
-
-(defun redact-secrets (text secrets)
-  "TEXT with each secret of 8+ characters, and any 8+ character prefix of one,
-replaced by \"[redacted]\"."
-  (let ((secrets (remove-if-not (lambda (s) (and (stringp s) (>= (length s) 8))) secrets)))
-    (if (or (null secrets) (not (stringp text)))
-        text
-        (with-output-to-string (out)
-          (let ((i 0) (n (length text)))
-            (loop while (< i n)
-                  do (let ((best 0))
-                       (dolist (secret secrets)
-                         (let ((len (or (mismatch secret text :start2 i)
-                                        (length secret))))
-                           (when (and (>= len 8) (> len best))
-                             (setf best len))))
-                       (if (plusp best)
-                           (progn (write-string "[redacted]" out) (incf i best))
-                           (progn (write-char (char text i) out) (incf i))))))))))
 
 (defgeneric apply-request-timeout (backend seconds)
   (:documentation "Give BACKEND (an LLM-BACKEND) the per-request timeout

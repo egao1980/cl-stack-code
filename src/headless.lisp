@@ -265,7 +265,7 @@ run; a report reads it when it is made. NIL: never stop.")
   (attempts 1)                                ; calls of the current step
   (markers '())                               ; newest first
   (window nil)                                ; the effective context window
-  (secrets '())                               ; strings REDACT-SECRETS hides
+  (secrets '())                               ; strings taken out of error texts
   (retry-of nil)                              ; the failed revision a retry re-sends
   (timer nil)                                 ; the turn timer, or NIL
   (timeout nil)                               ; a TURN-TIMEOUT once it fired

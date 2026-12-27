@@ -647,7 +647,7 @@ NIL for the session's model."
                                    (mcp-request-params request))))
               (values result (%mcp-usage-object (%usage-tap-usage tap)) nil))))
       (error (e)
-        (values nil nil (redact-secrets (%mcp-failure-text e) secrets))))))
+        (values nil nil (redaction-protocol:redact-known-secrets (%mcp-failure-text e) secrets))))))
 
 (defun %mcp-sampling-handler (manager connection)
   "The sampling handler of CONNECTION's server (the header's steps 1-4)."
