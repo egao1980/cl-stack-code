@@ -12,6 +12,7 @@ cl-stack-code -p "fix the failing test" --output-format stream-json --permission
 
 0.22.0:
 - API keys are taken out of model and MCP error texts by [redaction-protocol](https://github.com/egao1980/redaction-protocol): now also escaped ones and any 8 characters of one. The placeholder is `[REDACTED]`. `redact-secrets` is gone from the exports.
+- "Interrupting…" shows from the moment Esc or Ctrl-C is handled until the turn ends (#126).
 
 0.21.5:
 - ACP file tools read and edit the editor buffer when the client provides file access (#115).

@@ -110,6 +110,13 @@ PROJECT) and its scripted BACKEND. KEYS: :steps :backend :argv :providers
   "True once NEEDLE shows on screen."
   (h:tui-wait-for tui needle :timeout timeout))
 
+(defun wait-interrupt-taken (tui)
+  "Wait until the program has handled the Esc or Ctrl-C just pressed (#126). A bare ESC
+is known as the Escape key only after the next read brings nothing, so a gate opened
+before that can end the turn first."
+  (wait-for* tui (lambda ()
+                   (or (on-screen tui "Interrupting…") (on-screen tui "interrupted")))))
+
 (defun wait-gone (tui needle &key (timeout *ui-timeout*))
   "True once NEEDLE is no longer on screen."
   (and (h:tui-wait-until tui (lambda () (not (on-screen tui needle))) :timeout timeout) t))
