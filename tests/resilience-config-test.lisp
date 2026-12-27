@@ -207,15 +207,18 @@
     (dolist (n needles)
       (ok (has n text) (format nil "~s in ~s" n text)))))
 
-(deftest redact-secrets-rules
-  (ok (equal "key [redacted] bad" (redact-secrets "key sk-ant-api03-SECRET bad"
-                                                  '("sk-ant-api03-SECRET"))))
-  (ok (equal "Incorrect API key provided: [redacted]***"
-             (redact-secrets "Incorrect API key provided: sk-ant-a***"
-                             '("sk-ant-api03-SECRET")))
-      "an 8+ character prefix is redacted too")
-  (ok (equal "short abc stays" (redact-secrets "short abc stays" '("abc"))))
-  (ok (equal "nothing" (redact-secrets "nothing" '()))))
+(deftest-parametrize model-failure-report-has-no-key
+    ;; whole, cut, and escaped
+    ((said expected)
+     ("key sk-ant/api03-SECRET bad" "key [REDACTED] bad")
+     ("Incorrect API key provided: sk-ant/a***" "Incorrect API key provided: [REDACTED]***")
+     ("key sk-ant%2Fapi03-SECRET bad" "key [REDACTED] bad")
+     ("nothing" "nothing"))
+  (let ((text (princ-to-string
+               (classify-model-failure (%llm "LLM-HTTP-ERROR" :status 401 :message said)
+                                       :provider "anthropic" :model "claude-x" :attempts 1
+                                       :secrets '("sk-ant/api03-SECRET")))))
+    (ok (has expected text) text)))
 
 (deftest model-error-exit-codes
   (ok (eql 3 (condition-exit-code (make-condition 'model-overloaded))))

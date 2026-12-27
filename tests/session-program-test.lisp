@@ -276,7 +276,7 @@
         (h:tui-press tui :escape)
         ;; A lone Esc is reported only after the input read times out; let it
         ;; register before the gated reply goes on.
-        (sleep 0.5)
+        (ok (wait-interrupt-taken tui))
         (open-gate gate)
         (ok (wait-screen tui "interrupted"))
         (ok (wait-idle tui program))

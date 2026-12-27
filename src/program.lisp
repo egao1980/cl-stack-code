@@ -1588,7 +1588,9 @@ goes back to the input)."
                    (%cp-dialog-invocation program) (first approvals)
                    (w:widget-focused-p input) nil))))
     ;; H3f: a retry waiting replaces the spinner's label.
-    (let ((label (or (state-retry-notice state) "Working… (Esc to interrupt)")))
+    (let ((label (cond ((%state-interrupt-requested state) "Interrupting…")
+                       ((state-retry-notice state))
+                       (t "Working… (Esc to interrupt)"))))
       (unless (equal label (w:spinner-label spinner))
         (setf (w:spinner-label spinner) label)))
     (cond ((and (state-busy-p state) (not (w:spinner-active-p spinner)))

@@ -695,5 +695,5 @@
 
 (in-package #:cl-stack-code)
 
-(defparameter +version+ "0.21.5"
+(defparameter +version+ "0.22.0"
   "The product version, as in the .asd.")
